@@ -1,0 +1,12 @@
+[package]
+name = "zs-core"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+tracing.workspace = true
+windows.workspace = true
+zs-common = { path = "../zs-common" }

@@ -1,0 +1,15 @@
+/target/
+build/
+dist/
+bin/
+obj/
+__pycache__/
+*.pyc
+**/*.rs.bk
+*.pdb
+*.log
+.vs/
+*.user
+*.suo
+dirty_state.lock
+baseline_snapshot.json

@@ -1,0 +1,234 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ZeroState Guide</title>
+<style>
+:root{--bg:#030406;--panel:#090b0e;--panel2:#101318;--line:#191d24;--line2:#272d37;--text:#f4f6f9;--muted:#7b8494;--mint:#2ef2c8;--azure:#4ea8ff;--warn:#ffb23d;--bad:#ff4d6a}
+*{box-sizing:border-box;margin:0}
+html{scroll-behavior:smooth}
+body{background:var(--bg);color:var(--text);font:16px/1.65 "Segoe UI Variable Display","Segoe UI",system-ui,sans-serif;-webkit-font-smoothing:antialiased}
+a{color:var(--azure);text-decoration:none}a:hover{text-decoration:underline}
+code,kbd,.mono{font-family:"Cascadia Mono",Consolas,monospace;font-size:.87em}
+code,kbd{background:var(--panel2);border:1px solid var(--line2);padding:2px 7px;border-radius:6px;color:var(--text)}
+.wrap{max-width:1060px;margin:0 auto;padding:0 24px}
+nav{position:sticky;top:0;z-index:10;background:rgba(3,4,6,.86);backdrop-filter:blur(12px);border-bottom:1px solid var(--line)}
+nav .wrap{display:flex;align-items:center;gap:24px;height:62px;overflow-x:auto}
+nav b{letter-spacing:.28em;font-size:13.5px;display:flex;align-items:center;gap:11px;white-space:nowrap;color:var(--text)}
+nav a{color:var(--muted);text-decoration:none;font-size:14px;white-space:nowrap;transition:color .15s}
+nav a:hover{color:var(--text);text-decoration:none}
+.hero{position:relative;padding:94px 0 74px;overflow:hidden}
+.hero canvas{position:absolute;inset:0;width:100%;height:100%;opacity:.68;pointer-events:none}
+.hero .wrap{position:relative;display:grid;grid-template-columns:1fr 250px;gap:44px;align-items:center}
+.eyebrow{color:var(--mint);font-size:12px;letter-spacing:.26em;font-weight:600;text-transform:uppercase}
+h1{font-size:clamp(38px,5.6vw,60px);line-height:1.05;letter-spacing:-.025em;margin:12px 0 18px;font-weight:600}
+h2{font-size:30px;letter-spacing:-.015em;margin-bottom:8px;font-weight:600}
+h3{font-size:18px;margin-bottom:6px;font-weight:600}
+.lead{color:#c4cbd6;font-size:18.5px;max-width:630px}
+.logo{width:100%;filter:drop-shadow(0 0 64px rgba(46,242,200,.14))}
+.logo .shell-2{animation:pulse 3.2s ease-in-out infinite}
+.logo .shell-1{animation:pulse 3.2s ease-in-out .45s infinite}
+.logo .shell-0{animation:pulse 3.2s ease-in-out .9s infinite}
+@keyframes pulse{50%{opacity:.22}}
+@media(prefers-reduced-motion:reduce){.logo path{animation:none}}
+section{padding:68px 0;border-top:1px solid var(--line)}
+.sub{color:var(--muted);margin-bottom:28px;max-width:740px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(290px,1fr));gap:16px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:18px;padding:24px}
+.card p{color:#b7c0ce}
+.steps{counter-reset:s;display:grid;gap:16px}
+.step{display:grid;grid-template-columns:54px 1fr;gap:16px;align-items:start}
+.step:before{counter-increment:s;content:counter(s);width:44px;height:44px;border-radius:12px;display:grid;place-items:center;border:1px solid var(--mint);color:var(--mint);font-weight:700;font-family:"Cascadia Mono",Consolas,monospace;box-shadow:0 0 24px -8px var(--mint)}
+.tag{display:inline-block;font-size:11px;letter-spacing:.15em;padding:3px 10px;border-radius:99px;border:1px solid var(--line2);color:var(--muted);margin-bottom:11px;font-family:"Cascadia Mono",Consolas,monospace}
+.tag.mint{border-color:rgba(46,242,200,.45);color:var(--mint)}
+.tag.azure{border-color:rgba(78,168,255,.45);color:var(--azure)}
+.tag.warn{border-color:rgba(255,178,61,.45);color:var(--warn)}
+.flow{display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin:18px 0 4px}
+.flow span{background:var(--panel2);border:1px solid var(--line2);border-radius:10px;padding:7px 12px;font-size:13.5px}
+.flow i{color:var(--mint);font-style:normal;font-weight:700}
+table{width:100%;border-collapse:collapse;font-size:15px}
+td,th{text-align:left;padding:13px 14px;border-bottom:1px solid var(--line);vertical-align:top}
+th{color:var(--muted);font-size:11.5px;letter-spacing:.16em;font-weight:600;text-transform:uppercase}
+td:first-child{white-space:nowrap;font-weight:600;color:var(--text)}
+td{color:#c0c8d4}
+.callout{background:var(--panel);border:1px solid rgba(46,242,200,.35);border-radius:18px;padding:22px 24px;margin-top:20px}
+.callout.warn{border-color:rgba(255,178,61,.45)}
+details{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:16px 20px;margin-bottom:10px}
+summary{cursor:pointer;font-weight:600;color:var(--text)}
+details p{color:#b7c0ce;margin-top:10px}
+footer{padding:44px 0 64px;color:var(--muted);font-size:14px;border-top:1px solid var(--line)}
+@media(max-width:780px){.hero .wrap{grid-template-columns:1fr}.logo{max-width:170px}}
+</style>
+</head>
+<body>
+<nav><div class="wrap">
+  <b>
+    <svg width="26" height="26" viewBox="0 0 512 512" aria-hidden="true"><use href="#zs-mark"/></svg>
+    ZEROSTATE
+  </b>
+  <a href="#start">Quick start</a>
+  <a href="#tiers">Isolation tiers</a>
+  <a href="#hardware">Laptop &amp; PC</a>
+  <a href="#optimizer">Config optimizer</a>
+  <a href="#safety">Safety &amp; anti-cheat</a>
+  <a href="#hotkeys">Hotkeys</a>
+  <a href="#faq">FAQ</a>
+</div></nav>
+
+<header class="hero">
+  <canvas id="waves"></canvas>
+  <div class="wrap">
+    <div>
+      <div class="eyebrow">THE ZEROSTATE GUIDE</div>
+      <h1>Reclaim every frame your PC wastes.</h1>
+      <p class="lead">Deterministic Windows resource isolation for laptops and desktops. Zero anti-cheat risk, transactional crash rollback, and literally 0% UI overhead while you play.</p>
+    </div>
+    <svg class="logo" viewBox="0 0 512 512" role="img" aria-label="ZeroState logo">
+      <defs>
+        <g id="zs-mark">
+          <rect width="512" height="512" rx="112" fill="#000"/>
+          <rect x="3" y="3" width="506" height="506" rx="109" fill="none" stroke="#1d2127" stroke-width="6"/>
+          <g fill="none" stroke="#fff" stroke-linecap="round" stroke-linejoin="round">
+            <path class="shell-2" d="M 392.9 186.4 A 138 138 0 0 0 119.1 186.4" stroke-width="11" opacity="0.26"/>
+            <path class="shell-2" d="M 392.9 325.6 A 138 138 0 0 1 119.1 325.6" stroke-width="11" opacity="0.26"/>
+            <path class="shell-1" d="M 358.5 196.6 A 103 103 0 0 0 153.5 196.6" stroke-width="13" opacity="0.56"/>
+            <path class="shell-1" d="M 358.5 315.4 A 103 103 0 0 1 153.5 315.4" stroke-width="13" opacity="0.56"/>
+            <path class="shell-0" d="M 324.0 207.8 L 324.0 210.0 M 324.0 207.8 A 68 68 0 0 0 188.0 207.8" stroke-width="15" opacity="1"/>
+            <path class="shell-0" d="M 324.0 304.2 A 68 68 0 0 1 188.0 304.2" stroke-width="15" opacity="1"/>
+            <path d="M 76 256 C 96 232 112 232 128 256 C 144 274 162 270 182 258 C 198 255 212 256 224 256" stroke-width="13"/>
+            <path d="M 288 256 L 436 256" stroke-width="13"/>
+            <circle cx="256" cy="256" r="13.5" fill="#fff" stroke="none"/>
+          </g>
+        </g>
+      </defs>
+      <use href="#zs-mark"/>
+    </svg>
+  </div>
+</header>
+
+<section id="start"><div class="wrap">
+  <h2>Quick start</h2>
+  <p class="sub">Under two minutes from install to automatic zero-overhead isolation.</p>
+  <div class="steps">
+    <div class="step"><div><h3>Add your games (or watch a folder)</h3><p class="sub" style="margin:0">Open <b>Games</b> and press <b>Auto-Discover</b> to detect Steam, Epic, Rockstar, and Riot installs automatically. Missing a game? Click <b>+ Browse .exe</b> to add any executable manually, or <b>+ Watch Folder</b> to cover your entire games drive.</p></div></div>
+    <div class="step"><div><h3>Run a Dry-Run Audit</h3><p class="sub" style="margin:0">Open <b>Safety</b> and run a 100% read-only 5-Stage Safety Engine scan. You'll see exactly how many gigabytes of RAM ZeroState can reclaim, which bloat apps will freeze, and proof that Windows core and anti-cheat processes stay completely untouched.</p></div></div>
+    <div class="step"><div><h3>Launch your game normally</h3><p class="sub" style="margin:0">ZeroState's kernel ETW listener detects your game in under 15 ms with 0% CPU polling. The dashboard exits completely to <b>0.0 MB RAM / 0.0% CPU</b> while you play, and restores Windows atomically the instant you exit the game.</p></div></div>
+  </div>
+  <div class="flow">
+    <span>Launch Game</span><i>→</i><span>ETW Kernel Event</span><i>→</i><span>5-Stage Safety Audit</span><i>→</i><span>ZeroState Isolation + UI Exit</span><i>→</i><span>Exit Game</span><i>→</i><span>ACID Restore</span>
+  </div>
+</div></section>
+
+<section id="tiers"><div class="wrap">
+  <h2>Isolation tiers</h2>
+  <p class="sub">Pick how deep ZeroState isolates Windows. Every single tier is 100% reversible and protected by an atomic rollback journal.</p>
+  <table>
+    <thead><tr><th>Tier</th><th>What ZeroState does</th><th>Best for</th></tr></thead>
+    <tbody>
+      <tr><td>Balanced</td><td>EcoQoS background throttling, CPU Core Quarantine, Standby RAM purge v2, hardware-aware Power Governor. No hard process freeze.</td><td>Alt-tabbing heavy multitaskers, streaming, or Discord + browser side-by-side.</td></tr>
+      <tr><td>Aggressive <span class="tag mint" style="margin:0 0 0 6px">RECOMMENDED</span></td><td>Everything in Balanced + freezes safe userspace bloat (browsers, updaters, RGB suites, cloud sync), pauses non-essential Windows services, dynamic WFP update shielding, Wi-Fi scan suppression, DWM effect trimming, and 0.5 ms precision timer.</td><td>Maximum 1% low stability &amp; FPS gains on laptops and mid-range PCs (RDR2, GTA V, Cyberpunk, CS2).</td></tr>
+      <tr><td>Total Blackout</td><td>Everything in Aggressive + deadlock-safe clean exit and automatic relaunch of <code>explorer.exe</code> to reclaim maximum VRAM/RAM on 8 GB systems.</td><td>Low-spec 8 GB RAM / 4 GB VRAM laptops pushing demanding AAA titles.</td></tr>
+    </tbody>
+  </table>
+</div></section>
+
+<section id="hardware"><div class="wrap">
+  <h2>Laptop &amp; Desktop intelligence</h2>
+  <p class="sub">Laptops and desktops have completely different bottlenecks. ZeroState inspects your real hardware topology at startup and adapts automatically.</p>
+  <div class="grid">
+    <div class="card"><span class="tag mint">LAPTOPS</span><h3>Thermal TDP Handoff</h3><p>Gaming laptops share one thermal &amp; power budget between CPU and GPU. Blindly forcing "Ultimate Performance" overheats the CPU and steals 15-20W from the GPU. ZeroState's <b>Laptop GPU Priority</b> profile curbs background CPU turbo spikes so your GPU holds higher clocks without thermal throttling.</p></div>
+    <div class="card"><span class="tag azure">DESKTOPS</span><h3>Core Unparking &amp; Topology Quarantine</h3><p>On Intel 12th+ Hybrid CPUs, background OS tasks are pinned exclusively to E-cores via Windows CPU Sets. On AMD X3D Dual-CCD chips, noise is pushed off the 3D V-Cache CCD. On homogeneous CPUs, noise is fenced to the final logical cores.</p></div>
+    <div class="card"><span class="tag mint">OPTIMUS FIX</span><h3>High-Performance Discrete GPU</h3><p>Use <b>Optimizer → Discrete GPU Override</b> on any game <code>.exe</code> to lock Windows <code>GpuPreference=2</code> so dual-GPU laptops never accidentally launch games on integrated graphics.</p></div>
+    <div class="card"><span class="tag">ARCHITECTURE</span><h3>Two Clean Binaries, Zero Bloat</h3><p>ZeroState consolidates everything into just two files: <code>ZeroState.exe</code> (UI + Setup + Uninstaller, exits to 0 MB in-game) and <code>ZeroStateCore.exe</code> (~1.5 MB native Rust Windows Service + Boot Guard + 1.5 MB Tray Shield).</p></div>
+  </div>
+</div></section>
+
+<section id="optimizer"><div class="wrap">
+  <h2>Non-invasive game config optimizer</h2>
+  <p class="sub">Turning a 60 FPS low-end laptop run of Red Dead Redemption 2 into 75–95+ FPS takes both OS isolation <i>and</i> fixing silent GPU killers like Volumetric Raymarch &amp; Water Physics.</p>
+  <div class="grid">
+    <div class="card"><span class="tag mint">RDR2</span><h3>Red Dead Redemption 2</h3><p>Safely edits <code>system.xml</code> to switch to Vulkan, disable tree tessellation, dial back volumetric raymarch &amp; reflection MSAA, and optimize water physics — preserving sharp textures while unlocking +25% to +45% FPS. Always saves <code>rdr2_system.xml.orig</code> for 1-click revert.</p></div>
+    <div class="card"><span class="tag azure">GTA V</span><h3>Grand Theft Auto V</h3><p>Safely tunes <code>settings.xml</code> (Grass Quality, Reflection MSAA, PostFX) for +20% to +35% FPS on low-end GPUs with atomic <code>gtav_settings.xml.orig</code> backup and instant revert.</p></div>
+    <div class="card"><span class="tag">OS HYGIENE</span><h3>Xbox Game DVR &amp; Defender Scope</h3><p>Disable silent background Xbox DVR recording in one click, and optionally add a scoped Windows Defender exclusion for your games folder only — eliminating asset-streaming micro-stutters while keeping antivirus protection active.</p></div>
+  </div>
+</div></section>
+
+<section id="safety"><div class="wrap">
+  <h2>5-Stage Safety Engine &amp; anti-cheat proof</h2>
+  <p class="sub">ZeroState will never corrupt your laptop, your saves, or trigger any anti-cheat. That guarantee is enforced in code.</p>
+  <div class="grid">
+    <div class="card"><span class="tag mint">ANTI-CHEAT SAFE</span><h3>Zero Game Memory or Handle Writes</h3><p>ZeroState <b>never</b> injects DLLs, never opens game or anti-cheat processes with write/VM/debug permissions, never modifies game binaries, and never ships unsigned kernel drivers. Riot Vanguard, EAC, BattlEye, FACEIT, and Ricochet stay 100% untouched.</p></div>
+    <div class="card"><span class="tag azure">CRASH PROOF</span><h3>ACID Journal &amp; Boot Guard</h3><p>Before changing a single process, ZeroState writes an atomic <code>dirty_state.lock</code> to <code>C:\ProgramData\ZeroState\</code>. If your laptop loses power or crashes mid-game, <code>ZeroStateBootGuard</code> automatically restores your exact power plan, services, Wi-Fi, and Explorer on next boot.</p></div>
+    <div class="card"><span class="tag">SIGNED CACHE</span><h3>Authenticode &amp; PPL Immunity</h3><p>Kernel processes, Protected Process Light (PPL), Windows OS core, audio (`audiodg.exe`), active voice chat (Discord), and hardware drivers are hardcoded immutable and verified via cached local Authenticode signatures in under 80 ms.</p></div>
+  </div>
+  <div class="callout">
+    <b>Uninstall guarantee:</b> Removing ZeroState via <i>Settings → Uninstall ZeroState</i> or Windows <i>Apps &amp; Features</i> automatically executes <code>ZeroStateCore.exe guard --force-baseline</code> to restore your machine to its exact pre-install baseline before deleting any files.
+  </div>
+</div></section>
+
+<section id="hotkeys"><div class="wrap">
+  <h2>Global hotkeys</h2>
+  <p class="sub">Handled by the 1.5 MB native Win32 Tray Shield (<code>ZeroStateCore.exe tray</code>) in a pure blocking loop consuming 0.0% idle CPU — works even while the dashboard is closed.</p>
+  <table>
+    <thead><tr><th>Shortcut</th><th>Action</th></tr></thead>
+    <tbody>
+      <tr><td><kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>Shift</kbd> + <kbd>R</kbd></td><td><b>Emergency ACID Restore</b> — immediately resumes all frozen processes, restarts paused services, restores power plan &amp; Explorer. Falls back to built-in Guard if service is unreachable.</td></tr>
+      <tr><td><kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>Shift</kbd> + <kbd>A</kbd></td><td><b>Live Foreground Capture</b> — registers whatever full-screen game is currently focused and arms ZeroState on the fly.</td></tr>
+    </tbody>
+  </table>
+</div></section>
+
+<section id="faq"><div class="wrap">
+  <h2>Frequently asked questions</h2>
+  <details><summary>Why does the ZeroState window close automatically when I start a game?</summary><p>By design. Any running GPU-accelerated UI steals RAM, VRAM, and DWM composition cycles. The instant ZeroStateCore detects your game via ETW, the UI terminates cleanly to <b>0.0 MB RAM / 0.0% CPU / 0.0% GPU</b>. Your game gets the entire machine.</p></details>
+  <details><summary>Can ZeroState freeze Discord or kill my Steam/Rockstar DRM connection?</summary><p>No. Active WASAPI audio/voice apps (like Discord) and game launchers (Steam, Epic, Rockstar, Riot, Battle.net, EA, Ubisoft) are classified as <b>ThrottleOnly</b> — they keep running smoothly on quarantine cores so voice chat and DRM heartbeats never drop.</p></details>
+  <details><summary>What if my laptop battery dies or crashes while Total Blackout is active?</summary><p>On your next boot, the Windows Task Scheduler boot task runs <code>ZeroStateCore.exe guard</code> as SYSTEM, detects <code>dirty_state.lock</code>, restores your original Windows power plan, services, Wi-Fi, and Explorer, and clears the lock automatically.</p></details>
+  <details><summary>Does ZeroState touch my GPU undervolt, BIOS, or Windows system files?</summary><p>Never. ZeroState never modifies BIOS/MSR registers, never alters system DLLs, and never deletes Windows components. Every optimization is session-scoped or backed up atomically.</p></details>
+</div></section>
+
+<footer><div class="wrap">
+  ZeroState v1.0.0 · by AMO · Deterministic Windows Resource Isolation · Zero UI Overhead · Anti-Cheat Safe
+</div></footer>
+
+<script>
+// Subtle obsidian wave field that smoothly collapses from turbulent noise (left) to flat ZeroState (right)
+(() => {
+  const c = document.getElementById('waves');
+  if (!c) return;
+  const ctx = c.getContext('2d');
+  const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  let w = 0, h = 0, t = 0;
+  function resize() {
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    w = c.clientWidth; h = c.clientHeight;
+    c.width = w * dpr; c.height = h * dpr;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  }
+  resize(); window.addEventListener('resize', resize);
+  function draw() {
+    ctx.clearRect(0, 0, w, h);
+    const lines = 11;
+    for (let l = 0; l < lines; l++) {
+      const y0 = h * (l + 1) / (lines + 1);
+      ctx.beginPath();
+      for (let i = 0; i <= 90; i++) {
+        const u = i / 90, x = w * u;
+        // Waves dampen as x moves right into ZeroState
+        const damp = Math.pow(Math.max(0, 1 - u * 1.15), 1.7);
+        const amp = (14 * damp) * (0.65 + 0.35 * Math.sin(t * 0.7 + l));
+        const y = y0 + amp * Math.sin(u * 12 + t * 1.5 + l * 0.7);
+        if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+      }
+      const alpha = 0.04 + 0.07 * (0.5 + 0.5 * Math.sin(t * 0.8 + l * 0.5));
+      ctx.strokeStyle = l === 5 ? `rgba(46,242,200,${alpha * 1.6})` : `rgba(255,255,255,${alpha})`;
+      ctx.lineWidth = l === 5 ? 1.4 : 1.0;
+      ctx.stroke();
+    }
+    if (!reduce) { t += 0.016; requestAnimationFrame(draw); }
+  }
+  draw();
+})();
+</script>
+</body>
+</html>

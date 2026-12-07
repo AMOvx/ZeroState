@@ -1,0 +1,198 @@
+<Window x:Class="ZeroState.UI.SetupWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:ui="clr-namespace:ZeroState.UI"
+        Title="ZeroState Setup" Width="980" Height="610" WindowStyle="None" ResizeMode="NoResize"
+        WindowStartupLocation="CenterScreen" Background="{StaticResource Bg}"
+        Foreground="{StaticResource Text}" TextElement.Foreground="{StaticResource Text}"
+        Icon="pack://application:,,,/Assets/logo.png">
+  <WindowChrome.WindowChrome>
+    <WindowChrome CaptionHeight="44" ResizeBorderThickness="0" CornerRadius="0" GlassFrameThickness="0"/>
+  </WindowChrome.WindowChrome>
+
+  <Border BorderBrush="{StaticResource Line}" BorderThickness="1">
+    <Grid>
+      <Grid.ColumnDefinitions>
+        <ColumnDefinition Width="370"/>
+        <ColumnDefinition/>
+      </Grid.ColumnDefinitions>
+
+      <!-- ===== left: obsidian brand stage ===== -->
+      <Grid Background="{StaticResource Stage}">
+        <ui:ZeroWaveField x:Name="Waves" Lines="18"/>
+        <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center">
+          <Grid Width="196" Height="196">
+            <Ellipse x:Name="Halo" Width="196" Height="196" Opacity="0.22">
+              <Ellipse.Fill>
+                <RadialGradientBrush>
+                  <GradientStop Color="#55FFFFFF" Offset="0"/>
+                  <GradientStop Color="#00FFFFFF" Offset="1"/>
+                </RadialGradientBrush>
+              </Ellipse.Fill>
+            </Ellipse>
+            <ui:ZeroLogoMark x:Name="Logo" Width="172" Height="172"/>
+          </Grid>
+          <TextBlock Text="Z E R O S T A T E" FontSize="22" FontWeight="SemiBold" HorizontalAlignment="Center" Margin="0,26,0,0"/>
+          <TextBlock x:Name="VersionText" Style="{StaticResource MonoT}" HorizontalAlignment="Center" Margin="0,8,0,0"/>
+        </StackPanel>
+        <StackPanel x:Name="Steps" VerticalAlignment="Bottom" Margin="28,0,28,30" Orientation="Horizontal" HorizontalAlignment="Center"/>
+      </Grid>
+
+      <!-- ===== right: wizard pages ===== -->
+      <Grid Grid.Column="1">
+        <ui:ZeroWaveField x:Name="RightWaves" Lines="7" Intensity="0.55" Opacity="0.55"/>
+        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,8,10,0">
+          <Button Style="{StaticResource Chrome}" Content="—" Click="Min_Click"/>
+          <Button x:Name="CloseBtn" Style="{StaticResource Chrome}" Content="✕" Click="Close_Click"/>
+        </StackPanel>
+
+        <!-- page 1: welcome -->
+        <Grid x:Name="PWelcome" Margin="48,62,48,36">
+          <StackPanel>
+            <TextBlock Style="{StaticResource Cap}" Text="SETUP"/>
+            <TextBlock Style="{StaticResource H1}" Text="Reclaim every frame your PC wastes."/>
+            <TextBlock Style="{StaticResource MutedT}" FontSize="15" Margin="0,12,0,0"
+                       Text="Deterministic Windows isolation for laptops and desktops. Zero anti-cheat risk, atomic crash rollback, and 0% UI overhead while you play."/>
+
+            <Border Style="{StaticResource Card}" Margin="0,26,0,0" Padding="20,16">
+              <Grid>
+                <Grid.ColumnDefinitions>
+                  <ColumnDefinition Width="Auto"/>
+                  <ColumnDefinition/>
+                </Grid.ColumnDefinitions>
+                <Grid Width="46" Height="46" Margin="0,0,16,0">
+                  <Ellipse x:Name="DetectPulse" Stroke="{StaticResource Accent}" StrokeThickness="2" Opacity="0.85"/>
+                  <Ellipse Width="12" Height="12" Fill="{StaticResource Accent}"/>
+                </Grid>
+                <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                  <TextBlock x:Name="DetectTitle" Text="Inspecting your hardware…" FontSize="16" FontWeight="SemiBold"/>
+                  <TextBlock x:Name="DetectSub" Style="{StaticResource MutedT}" Text="Detecting CPU topology, discrete GPU, and laptop thermal profile."/>
+                </StackPanel>
+              </Grid>
+            </Border>
+
+            <UniformGrid Columns="3" Margin="0,20,0,0">
+              <StackPanel Margin="0,0,14,0">
+                <TextBlock Text="◎  Core isolation" FontWeight="SemiBold"/>
+                <TextBlock Style="{StaticResource MutedT}" Margin="0,4,0,0" Text="Freezes background bloat and pins OS noise to quarantine cores."/>
+              </StackPanel>
+              <StackPanel Margin="0,0,14,0">
+                <TextBlock Text="◈  Laptop &amp; PC tuned" FontWeight="SemiBold"/>
+                <TextBlock Style="{StaticResource MutedT}" Margin="0,4,0,0" Text="Thermal TDP handoff for laptops, unparked cores for desktops."/>
+              </StackPanel>
+              <StackPanel>
+                <TextBlock Text="✚  ACID rollback" FontWeight="SemiBold"/>
+                <TextBlock Style="{StaticResource MutedT}" Margin="0,4,0,0" Text="Boot guard &amp; hotkeys restore Windows even after power loss."/>
+              </StackPanel>
+            </UniformGrid>
+          </StackPanel>
+
+          <StackPanel Orientation="Horizontal" VerticalAlignment="Bottom" HorizontalAlignment="Right">
+            <Button Style="{StaticResource Ghost}" Content="Options" Margin="0,0,12,0" Click="ToOptions_Click"/>
+            <Button Style="{StaticResource Primary}" Content="Install  →" Click="Install_Click"/>
+          </StackPanel>
+        </Grid>
+
+        <!-- page 2: options -->
+        <Grid x:Name="POptions" Margin="48,62,48,36" Visibility="Collapsed">
+          <StackPanel>
+            <TextBlock Style="{StaticResource Cap}" Text="OPTIONS"/>
+            <TextBlock Style="{StaticResource H1}" Text="Your setup, your way."/>
+            <TextBlock Style="{StaticResource MutedT}" Text="Install location" Margin="0,22,0,6"/>
+            <Grid>
+              <Grid.ColumnDefinitions>
+                <ColumnDefinition/>
+                <ColumnDefinition Width="Auto"/>
+              </Grid.ColumnDefinitions>
+              <TextBox x:Name="DirBox"/>
+              <Button Grid.Column="1" Style="{StaticResource Small}" Content="Browse" Margin="10,0,0,0" Click="Browse_Click"/>
+            </Grid>
+
+            <Border Style="{StaticResource Card}" Margin="0,22,0,0" Padding="20,8">
+              <StackPanel>
+                <CheckBox x:Name="OptService" Style="{StaticResource Switch}" IsChecked="True" Margin="0,10">
+                  <StackPanel>
+                    <TextBlock Text="Install ZeroStateCore Windows Service" FontWeight="SemiBold"/>
+                    <TextBlock Style="{StaticResource MutedT}" Text="Runs as SYSTEM (~4 MB RAM) for zero-polling ETW detection &amp; dynamic WFP shielding."/>
+                  </StackPanel>
+                </CheckBox>
+                <Border Height="1" Background="{StaticResource Line}"/>
+                <CheckBox x:Name="OptGuard" Style="{StaticResource Switch}" IsChecked="True" Margin="0,10">
+                  <StackPanel>
+                    <TextBlock Text="Register Boot &amp; Crash Recovery Guard" FontWeight="SemiBold"/>
+                    <TextBlock Style="{StaticResource MutedT}" Text="Automatically restores Windows power plan, services &amp; Explorer after an unexpected shutdown."/>
+                  </StackPanel>
+                </CheckBox>
+                <Border Height="1" Background="{StaticResource Line}"/>
+                <CheckBox x:Name="OptDesktop" Style="{StaticResource Switch}" IsChecked="True" Margin="0,10">
+                  <TextBlock Text="Desktop shortcut" FontWeight="SemiBold"/>
+                </CheckBox>
+              </StackPanel>
+            </Border>
+          </StackPanel>
+
+          <StackPanel Orientation="Horizontal" VerticalAlignment="Bottom" HorizontalAlignment="Right">
+            <Button Style="{StaticResource Ghost}" Content="Back" Margin="0,0,12,0" Click="Back_Click"/>
+            <Button Style="{StaticResource Primary}" Content="Install  →" Click="Install_Click"/>
+          </StackPanel>
+        </Grid>
+
+        <!-- page 3: installing (waves collapse into ZeroState) -->
+        <Grid x:Name="PInstall" Margin="48,62,48,36" Visibility="Collapsed">
+          <StackPanel>
+            <TextBlock Style="{StaticResource Cap}" Text="INSTALLING"/>
+            <Grid>
+              <TextBlock x:Name="StepTitle" Style="{StaticResource H1}" Text="Entering ZeroState…" Margin="0,0,90,0"/>
+              <TextBlock x:Name="Percent" HorizontalAlignment="Right" VerticalAlignment="Bottom" FontSize="30"
+                         FontFamily="{StaticResource Mono}" Foreground="{StaticResource Accent}" Text="0%"/>
+            </Grid>
+            <TextBlock x:Name="StepDetail" Style="{StaticResource MutedT}" Margin="0,8,0,0" Text=" "/>
+            <ui:ZeroWaveProgress x:Name="Progress" Height="68" Margin="0,20,0,6"/>
+            <Grid Margin="0,0,0,16">
+              <TextBlock x:Name="Elapsed" Style="{StaticResource MonoT}" Text="elapsed 00:00"/>
+              <TextBlock x:Name="Hint" Style="{StaticResource MonoT}" HorizontalAlignment="Right" Foreground="{StaticResource Accent}" Text="collapsing background noise to 0"/>
+            </Grid>
+            <StackPanel x:Name="StepList"/>
+          </StackPanel>
+        </Grid>
+
+        <!-- page 4: finish -->
+        <Grid x:Name="PFinish" Margin="48,62,48,36" Visibility="Collapsed">
+          <StackPanel>
+            <TextBlock Style="{StaticResource Cap}" Text="DONE"/>
+            <TextBlock x:Name="DoneTitle" Style="{StaticResource H1}" Text="You're in ZeroState."/>
+            <TextBlock x:Name="DoneSub" Style="{StaticResource MutedT}" FontSize="15" Margin="0,10,0,0"
+                       Text="ZeroState is installed and calibrated for your hardware."/>
+
+            <Border Style="{StaticResource Card}" Margin="0,24,0,0" Padding="20,8">
+              <StackPanel>
+                <CheckBox x:Name="FinLaunch" Style="{StaticResource Switch}" IsChecked="True" Margin="0,11">
+                  <StackPanel>
+                    <TextBlock Text="Start ZeroState now" FontWeight="SemiBold"/>
+                    <TextBlock Style="{StaticResource MutedT}" Text="Opens the command center when you press Finish."/>
+                  </StackPanel>
+                </CheckBox>
+                <Border Height="1" Background="{StaticResource Line}"/>
+                <CheckBox x:Name="FinAuto" Style="{StaticResource Switch}" IsChecked="True" Margin="0,11">
+                  <StackPanel>
+                    <TextBlock Text="Start with Windows" FontWeight="SemiBold"/>
+                    <TextBlock Style="{StaticResource MutedT}" Text="Runs the 1.5 MB native tray &amp; emergency hotkey shield at sign-in (0.0% idle CPU)."/>
+                  </StackPanel>
+                </CheckBox>
+                <Border Height="1" Background="{StaticResource Line}"/>
+                <CheckBox x:Name="FinGuide" Style="{StaticResource Switch}" IsChecked="True" Margin="0,11">
+                  <StackPanel>
+                    <TextBlock Text="Open the ZeroState guide" FontWeight="SemiBold"/>
+                    <TextBlock Style="{StaticResource MutedT}" Text="Opens the interactive offline booklet in your browser explaining every feature."/>
+                  </StackPanel>
+                </CheckBox>
+              </StackPanel>
+            </Border>
+          </StackPanel>
+
+          <Button VerticalAlignment="Bottom" HorizontalAlignment="Right" Style="{StaticResource Primary}" Content="Finish" Click="Finish_Click"/>
+        </Grid>
+      </Grid>
+    </Grid>
+  </Border>
+</Window>

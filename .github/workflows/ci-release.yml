@@ -1,0 +1,55 @@
+name: ZeroState CI & Reproducible Release
+
+on:
+  push:
+    branches: [ main ]
+    tags: [ "v*" ]
+  pull_request:
+    branches: [ main ]
+
+jobs:
+  build-and-verify:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install NumPy for Logo Generation
+        run: python -m pip install numpy
+
+      - name: Setup Rust Toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Setup .NET 9 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "9.0.x"
+
+      - name: Rust Format & Clippy Gate
+        run: |
+          cargo fmt --all -- --check
+          cargo clippy --workspace --all-targets -- -D warnings
+
+      - name: Rust Unit Tests
+        run: cargo test --workspace
+
+      - name: Build All-in-One ZeroStateSetup.exe & ZeroStateCore.exe
+        shell: pwsh
+        run: .\build.ps1
+
+      - name: Verify Checksums
+        shell: pwsh
+        run: Get-Content dist\SHA256SUMS.txt
+
+      - name: Upload Build Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: ZeroState-Windows-x64
+          path: dist/

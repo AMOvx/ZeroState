@@ -1,0 +1,181 @@
+{
+  "schema_version": 1,
+  "description": "Curated community catalog of known games (with launcher-stub mappings), AI workloads, VRAM-heavy apps, safe-to-freeze userspace apps, and safe-to-pause background services.",
+  "known_workloads": [
+    {
+      "name": "Red Dead Redemption 2",
+      "category": "Game",
+      "exe_names": ["rdr2.exe"],
+      "launcher_stubs": ["playrdr2.exe", "launcher.exe", "launcherpatcher.exe"],
+      "recommended_tier": "Aggressive",
+      "recommended_laptop_power": "LaptopGpuPriorityThermalBoost",
+      "config_path_template": "%USERPROFILE%\\Documents\\Rockstar Games\\Red Dead Redemption 2\\Settings\\system.xml"
+    },
+    {
+      "name": "Grand Theft Auto V",
+      "category": "Game",
+      "exe_names": ["gta5.exe", "gta5_enhanced.exe"],
+      "launcher_stubs": ["playgtav.exe", "launcher.exe"],
+      "recommended_tier": "Aggressive",
+      "recommended_laptop_power": "LaptopGpuPriorityThermalBoost",
+      "config_path_template": "%USERPROFILE%\\Documents\\Rockstar Games\\GTA V\\settings.xml"
+    },
+    {
+      "name": "Valorant",
+      "category": "Esports",
+      "exe_names": ["valorant-win64-shipping.exe"],
+      "launcher_stubs": ["valorant.exe", "riotclientservices.exe"],
+      "recommended_tier": "Aggressive",
+      "recommended_laptop_power": "LaptopEsportsUnparked",
+      "config_path_template": null
+    },
+    {
+      "name": "Counter-Strike 2",
+      "category": "Esports",
+      "exe_names": ["cs2.exe"],
+      "launcher_stubs": ["steam.exe"],
+      "recommended_tier": "Aggressive",
+      "recommended_laptop_power": "LaptopEsportsUnparked",
+      "config_path_template": null
+    },
+    {
+      "name": "Cyberpunk 2077",
+      "category": "Game",
+      "exe_names": ["cyberpunk2077.exe"],
+      "launcher_stubs": ["redprelauncher.exe"],
+      "recommended_tier": "Aggressive",
+      "recommended_laptop_power": "LaptopGpuPriorityThermalBoost",
+      "config_path_template": null
+    },
+    {
+      "name": "Call of Duty / Warzone",
+      "category": "Esports",
+      "exe_names": ["cod.exe"],
+      "launcher_stubs": ["codlauncher.exe", "battle.net.exe"],
+      "recommended_tier": "Aggressive",
+      "recommended_laptop_power": "LaptopEsportsUnparked",
+      "config_path_template": null
+    },
+    {
+      "name": "Ollama Local LLM",
+      "category": "LocalAI",
+      "exe_names": ["ollama.exe", "ollama_llama_server.exe"],
+      "launcher_stubs": [],
+      "recommended_tier": "Aggressive",
+      "recommended_laptop_power": "LaptopGpuPriorityThermalBoost",
+      "config_path_template": null
+    },
+    {
+      "name": "LM Studio",
+      "category": "LocalAI",
+      "exe_names": ["lm studio.exe"],
+      "launcher_stubs": [],
+      "recommended_tier": "Balanced",
+      "recommended_laptop_power": "LaptopGpuPriorityThermalBoost",
+      "config_path_template": null
+    }
+  ],
+  "vram_heavy_apps": [
+    {
+      "exe_name": "wallpaper32.exe",
+      "reclaim_strategy": "WallpaperEnginePause",
+      "notes": "Pauses animated wallpaper via official CLI to release VRAM and GPU ticks"
+    },
+    {
+      "exe_name": "wallpaper64.exe",
+      "reclaim_strategy": "WallpaperEnginePause",
+      "notes": "Pauses 64-bit animated wallpaper via official CLI"
+    },
+    {
+      "exe_name": "lively.exe",
+      "reclaim_strategy": "GracefulPause",
+      "notes": "Animated desktop wallpaper"
+    },
+    {
+      "exe_name": "chrome.exe",
+      "reclaim_strategy": "OptionalSessionHibernate",
+      "notes": "High GPU VRAM & RAM consumer; opt-in session-safe close & restore"
+    },
+    {
+      "exe_name": "msedge.exe",
+      "reclaim_strategy": "OptionalSessionHibernate",
+      "notes": "High GPU VRAM & RAM consumer; opt-in session-safe close & restore"
+    },
+    {
+      "exe_name": "brave.exe",
+      "reclaim_strategy": "OptionalSessionHibernate",
+      "notes": "Chromium browser GPU process holds VRAM"
+    },
+    {
+      "exe_name": "opera.exe",
+      "reclaim_strategy": "OptionalSessionHibernate",
+      "notes": "Opera / Opera GX GPU process holds VRAM"
+    },
+    {
+      "exe_name": "firefox.exe",
+      "reclaim_strategy": "OptionalSessionHibernate",
+      "notes": "Browser GPU/WebRender process holds VRAM"
+    },
+    {
+      "exe_name": "steamwebhelper.exe",
+      "reclaim_strategy": "ThrottleAndTrim",
+      "notes": "Chromium-based Steam overlay UI; throttle/trim safely without killing Steam heartbeat"
+    }
+  ],
+  "safe_to_freeze_userspace": [
+    "onedrive.exe",
+    "dropbox.exe",
+    "googledrivesync.exe",
+    "googledrivefs.exe",
+    "creative cloud.exe",
+    "ccxprocess.exe",
+    "adobeipcbroker.exe",
+    "adobedesktopservice.exe",
+    "armsvc.exe",
+    "slack.exe",
+    "teams.exe",
+    "ms-teams.exe",
+    "notion.exe",
+    "spotify.exe",
+    "icloudservices.exe",
+    "phoneexperiencehost.exe",
+    "widgets.exe",
+    "widgetservice.exe",
+    "edgewebview2.exe",
+    "msedgewebview2.exe",
+    "searchapp.exe",
+    "searchhost.exe",
+    "yourphone.exe",
+    "cortana.exe",
+    "officeclicktorun.exe",
+    "winword.exe",
+    "excel.exe",
+    "powerpnt.exe",
+    "outlook.exe",
+    "olk.exe",
+    "zoom.exe",
+    "icue.exe",
+    "armourycrate.exe",
+    "lghub_agent.exe",
+    "razercentral.exe",
+    "razer synapse 3.exe",
+    "nzxt cam.exe",
+    "steelseriesgg.exe",
+    "overwolf.exe",
+    "overwolfbrowser.exe"
+  ],
+  "safe_to_pause_services": [
+    "WSearch",
+    "SysMain",
+    "wuauserv",
+    "DiagTrack",
+    "DoSvc",
+    "BITS",
+    "UsoSvc",
+    "WerSvc",
+    "Spooler",
+    "MapsBroker",
+    "PcaSvc",
+    "TabletInputService"
+  ]
+}

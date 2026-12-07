@@ -1,0 +1,4 @@
+# Ensures reliable self-contained GNU linking on Windows hosts where LLVM-MinGW is on PATH
+# while remaining completely neutral for MSVC CI/CD release builds (`x86_64-pc-windows-msvc`).
+[target.x86_64-pc-windows-gnu]
+rustflags = ["-C", "link-self-contained=yes"]

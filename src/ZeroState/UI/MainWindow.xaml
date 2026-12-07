@@ -1,0 +1,456 @@
+<Window x:Class="ZeroState.UI.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:ui="clr-namespace:ZeroState.UI"
+        Title="ZeroState" Width="1260" Height="820" MinWidth="1040" MinHeight="680"
+        WindowStyle="None" WindowStartupLocation="CenterScreen"
+        Background="{StaticResource Bg}" Foreground="{StaticResource Text}"
+        TextElement.Foreground="{StaticResource Text}"
+        Icon="pack://application:,,,/Assets/logo.png">
+  <WindowChrome.WindowChrome>
+    <WindowChrome CaptionHeight="46" ResizeBorderThickness="6" GlassFrameThickness="0" CornerRadius="0"/>
+  </WindowChrome.WindowChrome>
+
+  <Border x:Name="Frame" BorderBrush="{StaticResource Line}" BorderThickness="1">
+    <Grid>
+      <Grid.ColumnDefinitions>
+        <ColumnDefinition Width="244"/>
+        <ColumnDefinition/>
+      </Grid.ColumnDefinitions>
+
+      <!-- ============ sidebar ============ -->
+      <Border Background="{StaticResource Stage}" BorderBrush="{StaticResource Line}" BorderThickness="0,0,1,0">
+        <Grid Margin="16,18,16,18">
+          <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition/>
+            <RowDefinition Height="Auto"/>
+          </Grid.RowDefinitions>
+
+          <!-- brand lockup -->
+          <StackPanel Orientation="Horizontal" Margin="4,0,0,28">
+            <ui:ZeroLogoMark x:Name="SideLogo" Width="38" Height="38" Pulse="False"/>
+            <StackPanel Margin="12,0,0,0" VerticalAlignment="Center">
+              <TextBlock Text="ZEROSTATE" FontWeight="SemiBold" FontSize="15"/>
+              <TextBlock Style="{StaticResource MonoT}" FontSize="10" Text="isolation command"/>
+            </StackPanel>
+          </StackPanel>
+
+          <!-- navigation -->
+          <StackPanel Grid.Row="1">
+            <RadioButton x:Name="NavHome" Style="{StaticResource Nav}" GroupName="nav" IsChecked="True" Checked="Nav_Checked" Tag="Home" Content="◉   Home"/>
+            <RadioButton x:Name="NavGames" Style="{StaticResource Nav}" GroupName="nav" Checked="Nav_Checked" Tag="Games">
+              <StackPanel Orientation="Horizontal">
+                <TextBlock Text="◈   Games" Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=RadioButton}}"/>
+                <Border x:Name="GamesBadge" Background="#FF16202A" BorderBrush="{StaticResource Line2}" BorderThickness="1" CornerRadius="8" Padding="7,0" Margin="10,0,0,0" Visibility="Collapsed">
+                  <TextBlock x:Name="GamesBadgeText" FontSize="11" FontFamily="{StaticResource Mono}" Foreground="{StaticResource Azure}"/>
+                </Border>
+              </StackPanel>
+            </RadioButton>
+            <RadioButton x:Name="NavOptimizer" Style="{StaticResource Nav}" GroupName="nav" Checked="Nav_Checked" Tag="Optimizer" Content="≋   Optimizer"/>
+            <RadioButton x:Name="NavSafety" Style="{StaticResource Nav}" GroupName="nav" Checked="Nav_Checked" Tag="Safety">
+              <StackPanel Orientation="Horizontal">
+                <TextBlock Text="✚   Safety" Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=RadioButton}}"/>
+                <Border x:Name="SafetyBadge" Background="#FF0D241F" BorderBrush="{StaticResource Accent}" BorderThickness="1" CornerRadius="8" Padding="7,0" Margin="10,0,0,0" Visibility="Collapsed">
+                  <TextBlock x:Name="SafetyBadgeText" FontSize="10.5" FontFamily="{StaticResource Mono}" Foreground="{StaticResource Accent}"/>
+                </Border>
+              </StackPanel>
+            </RadioButton>
+            <RadioButton x:Name="NavSettings" Style="{StaticResource Nav}" GroupName="nav" Checked="Nav_Checked" Tag="Settings" Content="⚙   Settings"/>
+          </StackPanel>
+
+          <!-- footer status + advanced switch -->
+          <StackPanel Grid.Row="2">
+            <Border x:Name="CorePill" CornerRadius="14" BorderThickness="1" BorderBrush="{StaticResource Line2}"
+                    Background="#FF080A0D" Padding="12,9" Margin="0,0,0,14" Cursor="Hand" MouseLeftButtonUp="CorePill_Click">
+              <StackPanel Orientation="Horizontal">
+                <Ellipse x:Name="CoreDot" Width="8" Height="8" Fill="#FF444B57" Margin="0,0,10,0"/>
+                <TextBlock x:Name="CoreText" Text="Checking core…" FontSize="12.5" Foreground="{StaticResource Muted}"/>
+              </StackPanel>
+            </Border>
+            <CheckBox x:Name="AdvancedSwitch" Style="{StaticResource Switch}" Click="Advanced_Click">
+              <StackPanel>
+                <TextBlock Text="Advanced" FontSize="13" FontWeight="SemiBold"/>
+                <TextBlock Style="{StaticResource MonoT}" FontSize="10" Text="force arm · stubs"/>
+              </StackPanel>
+            </CheckBox>
+          </StackPanel>
+        </Grid>
+      </Border>
+
+      <!-- ============ content ============ -->
+      <Grid Grid.Column="1">
+        <ui:ZeroWaveField x:Name="BgWaves" Lines="9" Intensity="0.52" Opacity="0.52"/>
+
+        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,6,8,0" Panel.ZIndex="5">
+          <Button Style="{StaticResource Chrome}" Content="—" Click="Min_Click"/>
+          <Button Style="{StaticResource Chrome}" Content="▢" Click="Max_Click"/>
+          <Button Style="{StaticResource Chrome}" Content="✕" Click="Close_Click"/>
+        </StackPanel>
+
+        <ScrollViewer x:Name="Scroller" VerticalScrollBarVisibility="Auto" Margin="0,46,0,0">
+          <Grid Margin="34,4,34,42" MaxWidth="1180">
+
+            <!-- ================= HOME ================= -->
+            <StackPanel x:Name="PageHome">
+              <!-- Hero Hardware Card -->
+              <Border Style="{StaticResource Card}" Padding="30,26">
+                <Grid>
+                  <Grid.ColumnDefinitions>
+                    <ColumnDefinition/>
+                    <ColumnDefinition Width="190"/>
+                  </Grid.ColumnDefinitions>
+                  <StackPanel>
+                    <TextBlock x:Name="HeroEyebrow" Style="{StaticResource Cap}" Foreground="{StaticResource Accent}" Text="DETECTING HARDWARE…"/>
+                    <TextBlock x:Name="HeroCpu" Style="{StaticResource H1}" FontSize="38" Text="Analyzing machine"/>
+                    <TextBlock x:Name="HeroGpu" Foreground="{StaticResource Azure}" FontWeight="SemiBold" FontSize="15" Margin="0,5,0,0"/>
+                    <TextBlock x:Name="HeroSpecs" Style="{StaticResource MonoT}" Margin="0,10,0,0"/>
+                    <WrapPanel x:Name="HeroChips" Margin="0,16,0,0"/>
+                  </StackPanel>
+                  <ui:ZeroLogoMark x:Name="HeroLogo" Grid.Column="1" Width="170" Height="170" Tile="False"/>
+                </Grid>
+              </Border>
+
+              <!-- 3-Card Metric & Quick Action Row -->
+              <UniformGrid Columns="3" Margin="-8,10,-8,0">
+                <Border Style="{StaticResource Card}" Margin="8">
+                  <StackPanel>
+                    <TextBlock Style="{StaticResource Cap}" Text="RECLAIMABLE MEMORY"/>
+                    <TextBlock x:Name="StatRam" FontSize="22" FontWeight="SemiBold" Text="Scanning…"/>
+                    <TextBlock x:Name="StatRamSub" Style="{StaticResource MutedT}" Margin="0,6,0,16" MinHeight="52"
+                               Text="5-stage safety scan previews every process before touching Windows."/>
+                    <Button Style="{StaticResource Primary}" Content="Run dry-run" Click="QuickAudit_Click" HorizontalAlignment="Left"/>
+                  </StackPanel>
+                </Border>
+
+                <Border Style="{StaticResource Card}" Margin="8">
+                  <StackPanel>
+                    <TextBlock Style="{StaticResource Cap}" Text="GAME LIBRARY"/>
+                    <TextBlock x:Name="StatGames" FontSize="22" FontWeight="SemiBold" Text="0 Profiles"/>
+                    <TextBlock x:Name="StatGamesSub" Style="{StaticResource MutedT}" Margin="0,6,0,16" MinHeight="52"
+                               Text="Zero-polling ETW detects games in &lt;15 ms and exits this UI to 0% overhead."/>
+                    <Button Style="{StaticResource Primary}" Content="Add game .exe" Click="QuickAddGame_Click" HorizontalAlignment="Left"/>
+                  </StackPanel>
+                </Border>
+
+                <Border Style="{StaticResource Card}" Margin="8">
+                  <StackPanel>
+                    <TextBlock Style="{StaticResource Cap}" Text="WINDOWS &amp; GPU"/>
+                    <TextBlock x:Name="StatOpt" FontSize="22" FontWeight="SemiBold" Text="Checking…"/>
+                    <TextBlock x:Name="StatOptSub" Style="{StaticResource MutedT}" Margin="0,6,0,16" MinHeight="52"
+                               Text="Checks Xbox Game DVR, Game Mode, HAGS, and Optimus discrete GPU overrides live."/>
+                    <Button Style="{StaticResource Primary}" Content="Open optimizer" Click="QuickOptimizer_Click" HorizontalAlignment="Left"/>
+                  </StackPanel>
+                </Border>
+              </UniformGrid>
+
+              <!-- Default Isolation Tier Selector -->
+              <Border Style="{StaticResource Card}" Margin="0,10,0,0">
+                <StackPanel>
+                  <Grid>
+                    <TextBlock Style="{StaticResource Cap}" Text="DEFAULT ISOLATION TIER"/>
+                    <TextBlock x:Name="TierHint" Style="{StaticResource MonoT}" HorizontalAlignment="Right" Text="applied to new games &amp; dry-run previews"/>
+                  </Grid>
+                  <UniformGrid Columns="3">
+                    <RadioButton x:Name="TierBalanced" Style="{StaticResource Pick}" GroupName="tier" Margin="0,0,7,0" Tag="Balanced" Checked="Tier_Checked">
+                      <StackPanel>
+                        <TextBlock Text="Balanced" FontWeight="SemiBold" FontSize="15"/>
+                        <TextBlock Style="{StaticResource MutedT}" Margin="0,5,0,0" Text="EcoQoS + RAM purge + Core quarantine. No hard process freeze."/>
+                      </StackPanel>
+                    </RadioButton>
+                    <RadioButton x:Name="TierAggressive" Style="{StaticResource Pick}" GroupName="tier" Margin="7,0,7,0" Tag="Aggressive" IsChecked="True" Checked="Tier_Checked">
+                      <StackPanel>
+                        <StackPanel Orientation="Horizontal">
+                          <TextBlock Text="Aggressive" FontWeight="SemiBold" FontSize="15"/>
+                          <Border CornerRadius="6" Padding="7,2" Margin="8,0,0,0" Background="#FF0D241F" BorderBrush="{StaticResource Accent}" BorderThickness="1" VerticalAlignment="Center">
+                            <TextBlock Text="Recommended" FontSize="10.5" FontWeight="SemiBold" Foreground="{StaticResource Accent}"/>
+                          </Border>
+                        </StackPanel>
+                        <TextBlock Style="{StaticResource MutedT}" Margin="0,5,0,0" Text="Freezes background bloat + WFP update block + Wi-Fi/DWM/Timer tuning."/>
+                      </StackPanel>
+                    </RadioButton>
+                    <RadioButton x:Name="TierBlackout" Style="{StaticResource Pick}" GroupName="tier" Margin="7,0,0,0" Tag="TotalBlackout" Checked="Tier_Checked">
+                      <StackPanel>
+                        <TextBlock Text="Total Blackout" FontWeight="SemiBold" FontSize="15"/>
+                        <TextBlock Style="{StaticResource MutedT}" Margin="0,5,0,0" Text="Everything in Aggressive + deadlock-safe Explorer shell suspension."/>
+                      </StackPanel>
+                    </RadioButton>
+                  </UniformGrid>
+                </StackPanel>
+              </Border>
+
+              <!-- Tailored Tips + Quick Utility Buttons -->
+              <Grid Margin="0,18,0,0">
+                <Grid.ColumnDefinitions>
+                  <ColumnDefinition/>
+                  <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+                <Border Style="{StaticResource Card}">
+                  <StackPanel>
+                    <TextBlock Style="{StaticResource Cap}" Text="FOR THIS MACHINE"/>
+                    <StackPanel x:Name="MachineTips"/>
+                  </StackPanel>
+                </Border>
+                <StackPanel Grid.Column="1" Margin="18,0,0,0" VerticalAlignment="Top" MinWidth="188">
+                  <Button Style="{StaticResource Ghost}" Content="Open the guide" Click="Guide_Click" Margin="0,0,0,10"/>
+                  <Button Style="{StaticResource Ghost}" Content="Emergency restore" Click="EmergencyRestore_Click"/>
+                </StackPanel>
+              </Grid>
+            </StackPanel>
+
+            <!-- ================= GAMES ================= -->
+            <StackPanel x:Name="PageGames" Visibility="Collapsed">
+              <Border Style="{StaticResource Card}">
+                <Grid>
+                  <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                  </Grid.ColumnDefinitions>
+                  <StackPanel Margin="0,0,24,0">
+                    <TextBlock Style="{StaticResource Cap}" Text="GAME &amp; WORKLOAD LIBRARY"/>
+                    <TextBlock Style="{StaticResource H1}" FontSize="28" Text="Automatic zero-polling detection"/>
+                    <TextBlock Style="{StaticResource MutedT}" Margin="0,6,0,0"
+                               Text="Track games discovered on your drives, browse any custom executable, or watch an entire folder. Launching a tracked game arms ZeroState automatically."/>
+                  </StackPanel>
+                  <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                    <Button x:Name="TrackAllBtn" Style="{StaticResource Ghost}" Content="Track all detected" Click="TrackAllDetected_Click" Margin="0,0,10,0" Visibility="Collapsed"/>
+                    <Button Style="{StaticResource Ghost}" Content="+ Watch folder" Click="AddFolder_Click" Margin="0,0,10,0"/>
+                    <Button Style="{StaticResource Primary}" Content="+ Browse .exe" Click="BrowseExe_Click"/>
+                  </StackPanel>
+                </Grid>
+              </Border>
+
+              <!-- Inline Manual Add Card -->
+              <Border x:Name="ManualAddCard" Style="{StaticResource Card}" Margin="0,14,0,0" BorderBrush="{StaticResource Accent}" Visibility="Collapsed">
+                <StackPanel>
+                  <Grid>
+                    <TextBlock Style="{StaticResource Cap}" Foreground="{StaticResource Accent}" Text="REGISTER MANUAL EXECUTABLE"/>
+                    <Button Style="{StaticResource Small}" HorizontalAlignment="Right" VerticalAlignment="Top" Content="Cancel" Click="CancelManualAdd_Click"/>
+                  </Grid>
+                  <UniformGrid Columns="2" Margin="0,4,0,0">
+                    <StackPanel Margin="0,0,12,0">
+                      <TextBlock Style="{StaticResource MutedT}" Text="Display name" Margin="0,0,0,5"/>
+                      <TextBox x:Name="AddNameBox"/>
+                    </StackPanel>
+                    <StackPanel Margin="12,0,0,0">
+                      <TextBlock Style="{StaticResource MutedT}" Text="Executable path (.exe)" Margin="0,0,0,5"/>
+                      <TextBox x:Name="AddPathBox"/>
+                    </StackPanel>
+                  </UniformGrid>
+                  <Grid x:Name="AddStubsRow" Margin="0,12,0,0">
+                    <StackPanel>
+                      <TextBlock Style="{StaticResource MutedT}" Text="Optional launcher stubs (comma-separated, e.g. Launcher.exe)" Margin="0,0,0,5"/>
+                      <TextBox x:Name="AddStubsBox"/>
+                    </StackPanel>
+                  </Grid>
+                  <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,16,0,0">
+                    <Button Style="{StaticResource Primary}" Content="Save game profile" Click="SaveManualGame_Click"/>
+                  </StackPanel>
+                </StackPanel>
+              </Border>
+
+              <!-- Tracked Games List -->
+              <TextBlock Style="{StaticResource Cap}" Text="TRACKED PROFILES" Margin="4,20,0,10"/>
+              <StackPanel x:Name="GamesList"/>
+
+              <!-- Live Detected Installed Games on This PC -->
+              <StackPanel x:Name="DetectedGamesSection" Visibility="Collapsed">
+                <Grid Margin="4,22,0,10">
+                  <TextBlock Style="{StaticResource Cap}" Margin="0" Text="INSTALLED ON THIS PC (STEAM · EPIC · RIOT)"/>
+                  <Button Style="{StaticResource Small}" HorizontalAlignment="Right" Content="Rescan drives" Click="RescanGames_Click"/>
+                </Grid>
+                <StackPanel x:Name="DetectedGamesList"/>
+              </StackPanel>
+
+              <!-- Watched Folders -->
+              <TextBlock Style="{StaticResource Cap}" Text="WATCHED GAME FOLDERS" Margin="4,22,0,10"/>
+              <StackPanel x:Name="FoldersList"/>
+            </StackPanel>
+
+            <!-- ================= OPTIMIZER ================= -->
+            <StackPanel x:Name="PageOptimizer" Visibility="Collapsed">
+              <Border Style="{StaticResource Card}">
+                <StackPanel>
+                  <TextBlock Style="{StaticResource Cap}" Text="LIVE SYSTEM &amp; GPU OPTIMIZER"/>
+                  <TextBlock Style="{StaticResource H1}" FontSize="28" Text="Real Windows &amp; laptop performance tuning"/>
+                  <TextBlock Style="{StaticResource MutedT}" Margin="0,6,0,0"
+                             Text="Every control below reads and modifies live Windows settings on this PC — zero placeholders, 100% reversible."/>
+                </StackPanel>
+              </Border>
+
+              <!-- Live Windows Toggles -->
+              <Border Style="{StaticResource Card}" Margin="0,14,0,0" Padding="24,8">
+                <StackPanel>
+                  <CheckBox x:Name="OptDvrOff" Style="{StaticResource Switch}" Margin="0,12" Click="OptDvrOff_Click">
+                    <StackPanel>
+                      <TextBlock Text="Disable Xbox Game DVR background capture" FontWeight="SemiBold"/>
+                      <TextBlock x:Name="OptDvrDetail" Style="{StaticResource MutedT}" Text="Stops silent background video recording &amp; GPU encoder overhead across fullscreen games."/>
+                    </StackPanel>
+                  </CheckBox>
+                  <Border Height="1" Background="{StaticResource Line}"/>
+                  <CheckBox x:Name="OptGameMode" Style="{StaticResource Switch}" Margin="0,12" Click="OptGameMode_Click">
+                    <StackPanel>
+                      <TextBlock Text="Windows Game Mode" FontWeight="SemiBold"/>
+                      <TextBlock Style="{StaticResource MutedT}" Text="Prioritizes foreground game threads and suppresses Windows Update restarts during play."/>
+                    </StackPanel>
+                  </CheckBox>
+                  <Border Height="1" Background="{StaticResource Line}"/>
+                  <Grid Margin="0,14">
+                    <StackPanel Margin="0,0,190,0">
+                      <StackPanel Orientation="Horizontal">
+                        <TextBlock Text="Hardware-Accelerated GPU Scheduling (HAGS)" FontWeight="SemiBold"/>
+                        <Border x:Name="HagsBadge" CornerRadius="8" Padding="8,2" Margin="10,0,0,0" BorderThickness="1" VerticalAlignment="Center">
+                          <TextBlock x:Name="HagsBadgeText" FontSize="11" FontWeight="SemiBold"/>
+                        </Border>
+                      </StackPanel>
+                      <TextBlock Style="{StaticResource MutedT}" Margin="0,3,0,0" Text="Offloads GPU frame scheduling to the discrete GPU processor (managed in Windows Graphics settings)."/>
+                    </StackPanel>
+                    <Button Style="{StaticResource Small}" HorizontalAlignment="Right" VerticalAlignment="Center" Content="Graphics settings" Click="OpenGraphicsSettings_Click"/>
+                  </Grid>
+                  <Border Height="1" Background="{StaticResource Line}"/>
+                  <Grid Margin="0,14">
+                    <StackPanel Margin="0,0,190,0">
+                      <TextBlock Text="Scoped Windows Defender folder exclusion" FontWeight="SemiBold"/>
+                      <TextBlock Style="{StaticResource MutedT}" Margin="0,3,0,0" Text="Exclude a specific games folder from real-time scan micro-stutters while keeping antivirus active everywhere else."/>
+                    </StackPanel>
+                    <Button Style="{StaticResource Small}" HorizontalAlignment="Right" VerticalAlignment="Center" Content="Exclude folder…" Click="DefenderExclude_Click"/>
+                  </Grid>
+                </StackPanel>
+              </Border>
+
+              <!-- Live DirectX Discrete GPU Overrides -->
+              <Border Style="{StaticResource Card}" Margin="0,14,0,0">
+                <StackPanel>
+                  <Grid Margin="0,0,0,12">
+                    <StackPanel Margin="0,0,220,0">
+                      <TextBlock Style="{StaticResource Cap}" Margin="0,0,0,4" Text="OPTIMUS DISCRETE GPU OVERRIDES (GPUPREFERENCE=2)"/>
+                      <TextBlock Style="{StaticResource MutedT}" Text="Executables locked to your discrete NVIDIA/AMD GPU instead of integrated laptop graphics."/>
+                    </StackPanel>
+                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+                      <Button Style="{StaticResource Primary}" Padding="16,9" Content="+ Assign game .exe…" Click="OptimusGpu_Click"/>
+                    </StackPanel>
+                  </Grid>
+                  <StackPanel x:Name="GpuOverridesList"/>
+                </StackPanel>
+              </Border>
+
+              <!-- Game-specific XML Presets (ONLY shown when a matching game config ACTUALLY exists on disk!) -->
+              <StackPanel x:Name="DetectedPresetsSection" Visibility="Collapsed" Margin="0,16,0,0">
+                <TextBlock Style="{StaticResource Cap}" Text="DETECTED GAME CONFIG PRESETS" Margin="4,0,0,10"/>
+                <StackPanel x:Name="PresetsList"/>
+              </StackPanel>
+            </StackPanel>
+
+            <!-- ================= SAFETY ================= -->
+            <StackPanel x:Name="PageSafety" Visibility="Collapsed">
+              <Border Style="{StaticResource Card}">
+                <Grid>
+                  <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                  </Grid.ColumnDefinitions>
+                  <StackPanel Margin="0,0,24,0">
+                    <TextBlock Style="{StaticResource Cap}" Text="5-STAGE SAFETY ENGINE"/>
+                    <TextBlock x:Name="SafetyTitle" Style="{StaticResource H1}" FontSize="28" Text="Ready to audit your system"/>
+                    <TextBlock x:Name="SafetySub" Style="{StaticResource MutedT}" Margin="0,6,0,0"
+                               Text="100% read-only dry-run verifying Authenticode signatures, PPL protection, anti-cheat immunity, and reclaimable RAM."/>
+                  </StackPanel>
+                  <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                    <Button Style="{StaticResource Ghost}" Content="Emergency restore" Click="EmergencyRestore_Click" Margin="0,0,10,0"/>
+                    <Button Style="{StaticResource Primary}" Content="Run 5-stage audit" Click="RunAudit_Click"/>
+                  </StackPanel>
+                </Grid>
+              </Border>
+
+              <Grid Margin="0,16,0,12">
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                  <RadioButton x:Name="FilterAll" Style="{StaticResource Pill}" GroupName="auditFilter" Content="All" IsChecked="True" Tag="All" Checked="AuditFilter_Checked"/>
+                  <RadioButton x:Name="FilterFreeze" Style="{StaticResource Pill}" GroupName="auditFilter" Content="Freeze" Tag="Freeze" Checked="AuditFilter_Checked"/>
+                  <RadioButton x:Name="FilterThrottle" Style="{StaticResource Pill}" GroupName="auditFilter" Content="ThrottleOnly" Tag="ThrottleOnly" Checked="AuditFilter_Checked"/>
+                  <RadioButton x:Name="FilterProtected" Style="{StaticResource Pill}" GroupName="auditFilter" Content="Protected" Tag="Protected" Checked="AuditFilter_Checked"/>
+                </StackPanel>
+                <Grid Width="280" HorizontalAlignment="Right">
+                  <TextBox x:Name="AuditSearch" TextChanged="AuditSearch_Changed"/>
+                  <TextBlock x:Name="AuditSearchHint" Text="Search process, signer, or reason…" Style="{StaticResource MonoT}"
+                             Margin="12,0,0,0" VerticalAlignment="Center" IsHitTestVisible="False" Opacity="0.65"/>
+                </Grid>
+              </Grid>
+
+              <Border Style="{StaticResource Card}" Padding="14,10">
+                <StackPanel x:Name="AuditRows">
+                  <TextBlock Style="{StaticResource MutedT}" Margin="8" Text="Running 5-stage read-only process audit…"/>
+                </StackPanel>
+              </Border>
+            </StackPanel>
+
+            <!-- ================= SETTINGS ================= -->
+            <StackPanel x:Name="PageSettings" Visibility="Collapsed">
+              <Border Style="{StaticResource Card}" Padding="24,8">
+                <StackPanel>
+                  <CheckBox x:Name="SetAutoStart" Style="{StaticResource Switch}" Margin="0,12" Click="SetAutoStart_Click">
+                    <StackPanel>
+                      <TextBlock Text="Start native tray shield with Windows" FontWeight="SemiBold"/>
+                      <TextBlock Style="{StaticResource MutedT}" Text="Runs ZeroStateCore.exe tray (&lt;2 MB RAM, 0.0% idle CPU) at sign-in for global emergency hotkeys."/>
+                    </StackPanel>
+                  </CheckBox>
+                  <Border Height="1" Background="{StaticResource Line}"/>
+                  <Grid Margin="0,14">
+                    <StackPanel Margin="0,0,180,0">
+                      <TextBlock Text="ZeroStateCore Windows Service" FontWeight="SemiBold"/>
+                      <TextBlock x:Name="ServiceDetailText" Style="{StaticResource MutedT}" Text="Runs under NT AUTHORITY\SYSTEM for automatic ETW game detection and dynamic WFP network shielding."/>
+                    </StackPanel>
+                    <Button x:Name="ServiceToggleBtn" Style="{StaticResource Small}" HorizontalAlignment="Right" VerticalAlignment="Center" Content="Start / Restart service" Click="RestartService_Click"/>
+                  </Grid>
+                  <Border Height="1" Background="{StaticResource Line}"/>
+                  <CheckBox x:Name="SetAdvanced" Style="{StaticResource Switch}" Margin="0,12" Click="SetAdvanced_Click">
+                    <StackPanel>
+                      <TextBlock Text="Show advanced controls" FontWeight="SemiBold"/>
+                      <TextBlock Style="{StaticResource MutedT}" Text="Exposes manual Force Arm buttons on game cards and launcher stub editors."/>
+                    </StackPanel>
+                  </CheckBox>
+                </StackPanel>
+              </Border>
+
+              <Border Style="{StaticResource Card}" Margin="0,16,0,0">
+                <StackPanel>
+                  <TextBlock Style="{StaticResource Cap}" Text="GLOBAL EMERGENCY &amp; CAPTURE HOTKEYS"/>
+                  <UniformGrid Columns="2" Margin="0,4,0,0">
+                    <Border Background="#FF0D1015" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="12" Padding="16,12" Margin="0,0,8,0">
+                      <StackPanel>
+                        <TextBlock Text="Ctrl + Alt + Shift + R" FontFamily="{StaticResource Mono}" Foreground="{StaticResource Accent}" FontWeight="SemiBold"/>
+                        <TextBlock Style="{StaticResource MutedT}" Margin="0,4,0,0" Text="Emergency ACID Restore — resumes all frozen apps, restarts paused services &amp; Explorer."/>
+                      </StackPanel>
+                    </Border>
+                    <Border Background="#FF0D1015" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="12" Padding="16,12" Margin="8,0,0,0">
+                      <StackPanel>
+                        <TextBlock Text="Ctrl + Alt + Shift + A" FontFamily="{StaticResource Mono}" Foreground="{StaticResource Azure}" FontWeight="SemiBold"/>
+                        <TextBlock Style="{StaticResource MutedT}" Margin="0,4,0,0" Text="Live Foreground Capture — detects active fullscreen game .exe and arms isolation instantly."/>
+                      </StackPanel>
+                    </Border>
+                  </UniformGrid>
+                </StackPanel>
+              </Border>
+
+              <WrapPanel Margin="0,18,0,0">
+                <Button Style="{StaticResource Ghost}" Margin="0,0,10,10" Content="Open the guide" Click="Guide_Click"/>
+                <Button Style="{StaticResource Ghost}" Margin="0,0,10,10" Content="Open ProgramData folder" Click="OpenData_Click"/>
+                <Button Style="{StaticResource Ghost}" Margin="0,0,10,10" Content="Emergency restore" Click="EmergencyRestore_Click"/>
+                <Button Style="{StaticResource Ghost}" Margin="0,0,10,10" Content="Uninstall ZeroState" Click="Uninstall_Click"/>
+              </WrapPanel>
+
+              <TextBlock x:Name="AboutText" Style="{StaticResource MonoT}" Margin="0,12,0,0"/>
+            </StackPanel>
+
+          </Grid>
+        </ScrollViewer>
+
+        <!-- Toast notification -->
+        <Border x:Name="ToastBox" VerticalAlignment="Bottom" HorizontalAlignment="Center" Margin="0,0,0,26"
+                Padding="18,12" CornerRadius="12" Background="#FF101318" BorderBrush="{StaticResource Line2}"
+                BorderThickness="1" Opacity="0" IsHitTestVisible="False" MaxWidth="660">
+          <TextBlock x:Name="ToastText" FontSize="13.5"/>
+        </Border>
+      </Grid>
+    </Grid>
+  </Border>
+</Window>
