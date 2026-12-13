@@ -42,6 +42,8 @@ pub struct CommunityCatalogRaw {
     pub known_workloads: Vec<KnownWorkloadEntry>,
     pub vram_heavy_apps: Vec<VramHeavyEntry>,
     pub safe_to_freeze_userspace: Vec<String>,
+    #[serde(default)]
+    pub safe_to_terminate_stateless: Vec<String>,
     pub safe_to_pause_services: Vec<String>,
 }
 
@@ -54,6 +56,7 @@ pub struct RulesetIndex {
     pub throttle_only_launchers: HashSet<String>,
     pub folder_watch_ignored_exes: HashSet<String>,
     pub safe_to_freeze_userspace: HashSet<String>,
+    pub safe_to_terminate_stateless: HashSet<String>,
     pub vram_heavy_apps: HashMap<String, VramHeavyEntry>,
     pub safe_to_pause_services: Vec<String>,
     pub known_workloads: Vec<KnownWorkloadEntry>,
@@ -101,6 +104,7 @@ impl RulesetIndex {
             throttle_only_launchers: lower_set(immutable.throttle_only_launchers),
             folder_watch_ignored_exes: lower_set(immutable.folder_watch_ignored_exes),
             safe_to_freeze_userspace: lower_set(community.safe_to_freeze_userspace),
+            safe_to_terminate_stateless: lower_set(community.safe_to_terminate_stateless),
             vram_heavy_apps,
             safe_to_pause_services: community.safe_to_pause_services,
             known_workloads: community.known_workloads,

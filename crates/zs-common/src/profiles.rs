@@ -74,6 +74,10 @@ impl Default for ProfileStore {
             global_keep_alive_apps: vec![
                 "discord.exe".to_string(),
                 "headroom.exe".to_string(),
+                "frameforge.exe".to_string(),
+                "airlock.exe".to_string(),
+                "airlockcore.exe".to_string(),
+                "velvetrope.exe".to_string(),
                 "rtss.exe".to_string(),
                 "msiafterburner.exe".to_string(),
             ],

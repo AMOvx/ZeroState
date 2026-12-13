@@ -9,11 +9,12 @@ Deterministic Windows 10/11 resource isolation for laptops and desktop PCs. Zero
 ---
 
 ### What it does
-- **Deterministic core isolation**: freezes safe userspace bloat, reclaims RAM & VRAM, and pins OS background noise onto efficiency or quarantine CPU cores via native Windows CPU Sets.
-- **Zero UI overhead in-game**: the obsidian command center closes itself to **0.0 MB RAM / 0.0% CPU / 0.0% GPU** the moment your game launches; a `<2 MB` native Win32 tray shield stays awake at `0.0%` CPU for instant hotkeys (`Ctrl+Alt+Shift+R` / `Ctrl+Alt+Shift+A`).
+- **One-click process, service & RAM purge (`Clean now`)**: cleanly pauses curated non-essential Windows/vendor/telemetry/per-user services, closes stateless background bloat (Widgets, Search WebView2, overlays, RGB/telemetry agents), and runs 3-stage kernel RAM reclaim (`EmptyWorkingSets` → `FlushModified` → `PurgeStandby`) with 1-click Restore.
+- **Deterministic in-game isolation**: freezes remaining background userspace bloat to `0.00%` CPU, pins OS background noise onto efficiency or quarantine CPU cores via native Windows CPU Sets, and closes the UI to **0.0 MB RAM / 0.0% CPU / 0.0% GPU** the moment your game launches.
+- **SvcHost Grouping (under 100 processes)**: 1-click reversible `SvcHostSplitThresholdInKB` consolidation merges ~40+ split `svchost.exe` hosts into ~14 after reboot.
+- **Unconditional protection**: Stage-1 lineage shielding guarantees Games, Anti-Cheat, **Discord**, **Headroom** (Audio & Bluetooth), **FrameForge** (including its WebView2 tree & PresentMon), **AirLock**, **Velvet Rope**, **Steam**, and **ZeroState** are never broken or closed.
 - **Laptop & Desktop aware**: detects form factor and CPU topology automatically — preserves shared thermal TDP headroom for discrete laptop GPUs, or unparks performance cores on desktops.
-- **Automatic game discovery**: reads installed Steam, Epic Games, and Riot libraries automatically, plus manual `.exe` browsing and watched game folders.
-- **Live Windows & GPU optimizer**: live reversible toggles for Xbox Game DVR, Windows Game Mode, Optimus discrete GPU overrides (`GpuPreference=2`), and scoped Defender folder exclusions.
+- **Automatic game discovery & live optimizer**: discovers Steam, Epic Games, and Riot installs automatically, plus manual `.exe` browsing, watched folders, Xbox Game DVR / Game Mode toggles, Optimus discrete GPU overrides (`GpuPreference=2`), and scoped Defender exclusions.
 - **Anti-cheat safe & crash-proof**: zero DLL injection, zero game-memory writes, zero custom kernel drivers, and an atomic `dirty_state.lock` + Boot Guard rollback that restores Windows even after power loss.
 
 ### Install

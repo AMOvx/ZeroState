@@ -16,9 +16,13 @@ use windows::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTAT
 
 /// `SystemMemoryListInformation = 80` in `ntdll!NtSetSystemInformation`.
 const SYSTEM_MEMORY_LIST_INFORMATION: u32 = 80;
-/// Full standby list purge (used strictly ONCE during `ARMING`).
+/// Empty working sets across all user/system processes cleanly (`cmd = 2`).
+const MEMORY_EMPTY_WORKING_SETS: u32 = 2;
+/// Flush modified page list to backing store (`cmd = 3`).
+const MEMORY_FLUSH_MODIFIED_LIST: u32 = 3;
+/// Full standby list purge (used at `ARMING` and on-demand `DeepCleanNow`, `cmd = 4`).
 const MEMORY_PURGE_STANDBY_LIST: u32 = 4;
-/// Low-priority standby purge (preserves hot game pages during mid-session low-RAM fallback).
+/// Low-priority standby purge (preserves hot game pages during mid-session low-RAM fallback, `cmd = 5`).
 const MEMORY_PURGE_LOW_PRIORITY_STANDBY_LIST: u32 = 5;
 
 type NtSetSystemInformationFn = unsafe extern "system" fn(u32, *const c_void, u32) -> i32;
@@ -77,16 +81,30 @@ pub fn empty_working_set_handle(handle: HANDLE) -> bool {
     unsafe { K32EmptyWorkingSet(handle) }.as_bool()
 }
 
+/// Execute the full 3-stage kernel memory reclaim (EmptyWorkingSets -> FlushModified -> PurgeStandby).
+/// Requires `SeProfileSingleProcessPrivilege` (enabled automatically under SYSTEM service / Admin).
+pub fn purge_all_safe_memory() -> bool {
+    let ws = invoke_memory_list_command(MEMORY_EMPTY_WORKING_SETS);
+    let mod_flush = invoke_memory_list_command(MEMORY_FLUSH_MODIFIED_LIST);
+    let standby = invoke_memory_list_command(MEMORY_PURGE_STANDBY_LIST);
+    if ws || standby {
+        info!(
+            working_sets = ws,
+            modified_flush = mod_flush,
+            standby_purge = standby,
+            "Executed 3-stage kernel memory reclaim"
+        );
+        true
+    } else {
+        debug!("Kernel memory reclaim skipped (requires SeProfileSingleProcessPrivilege / Admin)");
+        false
+    }
+}
+
 /// Purge the full Standby Memory List ONCE at `ARMING` time.
 /// Requires `SeProfileSingleProcessPrivilege` (enabled via `privileges::enable_daemon_privileges`).
 pub fn purge_standby_list_arm() -> bool {
-    let ok = invoke_memory_list_command(MEMORY_PURGE_STANDBY_LIST);
-    if ok {
-        info!("Purged Windows Standby Memory List at ARMING");
-    } else {
-        debug!("Standby list purge skipped (requires SeProfileSingleProcessPrivilege / Admin)");
-    }
-    ok
+    purge_all_safe_memory()
 }
 
 /// Mid-session gentle purge: only clears low-priority standby pages if Free RAM drops below 5%,

@@ -9,13 +9,16 @@ use std::sync::OnceLock;
 use tracing::debug;
 use windows::core::PCSTR;
 use windows::Win32::Foundation::{FILETIME, HANDLE};
+use windows::Win32::System::Diagnostics::ToolHelp::{
+    CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS,
+};
 use windows::Win32::System::LibraryLoader::{GetModuleHandleA, GetProcAddress};
 use windows::Win32::System::Threading::{
     GetProcessTimes, OpenProcess, ProcessPowerThrottling, SetProcessDefaultCpuSets,
-    SetProcessInformation, PROCESS_ACCESS_RIGHTS, PROCESS_POWER_THROTTLING_CURRENT_VERSION,
-    PROCESS_POWER_THROTTLING_EXECUTION_SPEED, PROCESS_POWER_THROTTLING_STATE,
-    PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SET_INFORMATION, PROCESS_SET_QUOTA,
-    PROCESS_SUSPEND_RESUME,
+    SetProcessInformation, TerminateProcess, PROCESS_ACCESS_RIGHTS,
+    PROCESS_POWER_THROTTLING_CURRENT_VERSION, PROCESS_POWER_THROTTLING_EXECUTION_SPEED,
+    PROCESS_POWER_THROTTLING_STATE, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SET_INFORMATION,
+    PROCESS_SET_QUOTA, PROCESS_SUSPEND_RESUME, PROCESS_TERMINATE,
 };
 use zs_common::journal::ModifiedProcessRecord;
 
@@ -210,6 +213,47 @@ pub fn restore_process(record: &ModifiedProcessRecord) -> bool {
         let _ = resume_handle(handle.0);
     }
     true
+}
+
+/// Cleanly terminate a verified stateless bloat helper process (`safe_to_terminate_stateless` ONLY).
+/// Strictly guarded by `(PID, CreationTime)` anti-reuse verification so PID reuse never kills the wrong app.
+pub fn terminate_verified_bloat(pid: u32, creation_time_100ns: u64) -> bool {
+    let Some(handle) = open_verified_process(pid, creation_time_100ns, PROCESS_TERMINATE) else {
+        return false;
+    };
+    // SAFETY: Valid process handle opened with `PROCESS_TERMINATE` after `(PID, CreationTime)` check.
+    unsafe { TerminateProcess(handle.0, 0) }.is_ok()
+}
+
+/// Trim physical working set of a verified process without suspending or terminating it.
+pub fn trim_working_set_verified(pid: u32, creation_time_100ns: u64) -> bool {
+    let Some(handle) = open_verified_process(pid, creation_time_100ns, PROCESS_SET_QUOTA) else {
+        return false;
+    };
+    crate::mem_purge::empty_working_set_handle(handle.0)
+}
+
+/// Fast read-only count of currently live Windows processes via `CreateToolhelp32Snapshot`.
+pub fn count_live_processes() -> usize {
+    let Ok(raw) = (unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) }) else {
+        return 0;
+    };
+    let _guard = OwnedHandle(raw);
+    let mut pe = PROCESSENTRY32W {
+        dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32,
+        ..Default::default()
+    };
+    if unsafe { Process32FirstW(raw, &mut pe) }.is_err() {
+        return 0;
+    }
+    let mut count = 0usize;
+    loop {
+        count += 1;
+        if unsafe { Process32NextW(raw, &mut pe) }.is_err() {
+            break;
+        }
+    }
+    count
 }
 
 fn set_eco_qos(handle: HANDLE, enable: bool) -> bool {

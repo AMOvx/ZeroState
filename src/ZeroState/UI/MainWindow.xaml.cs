@@ -28,9 +28,13 @@ namespace ZeroState.UI
         private DryRunReport? _lastAudit;
         private List<ConfigPresetInfo> _presets = new();
         private SessionReport? _lastSession;
+        private CleanReport? _lastClean;
 
         private string _selectedTier = "Aggressive";
         private string _auditFilter = "All";
+        private int _liveProcessCount;
+        private int _pausedServiceCount;
+        private bool _cleaning;
         private bool _advanced;
         private bool _loaded;
 
@@ -53,6 +57,7 @@ namespace ZeroState.UI
             _winState = await Task.Run(SystemScanner.ReadWindowsOptimizerState);
             HeroCpu.Text = _machine.CpuName;
             HeroGpu.Text = _machine.GpuName;
+            UpdateProcessCardHeadline();
             RenderOptimizer();
 
             // 2. Parallel load of Rust topology, real installed games (Steam/Epic/Riot), profiles, presets, last session
@@ -94,21 +99,49 @@ namespace ZeroState.UI
                 return;
             }
 
-            if (connected)
+            if (connected && status != null)
             {
+                if (status.LiveProcessCount > 0) _liveProcessCount = status.LiveProcessCount;
+                _pausedServiceCount = status.PausedServiceCount;
+                RestoreServicesBtn.Visibility = _pausedServiceCount > 0 ? Visibility.Visible : Visibility.Collapsed;
+
                 CoreDot.Fill = (Brush)FindResource("Accent");
-                CoreText.Text = "Core service ready";
+                CoreText.Text = _pausedServiceCount > 0 ? $"Clean · {_liveProcessCount} procs" : "Core service ready";
                 CoreText.Foreground = (Brush)FindResource("Text");
                 CorePill.BorderBrush = new SolidColorBrush(Color.FromArgb(95, 46, 242, 200));
                 ServiceDetailText.Text = "ZeroStateCore service is running under NT AUTHORITY\\SYSTEM (ETW watcher + Named Pipe IPC active).";
+                UpdateProcessCardHeadline();
             }
             else
             {
+                if (_liveProcessCount == 0 && _winState.LiveProcessCount > 0)
+                    _liveProcessCount = _winState.LiveProcessCount;
                 CoreDot.Fill = (Brush)FindResource("Warn");
                 CoreText.Text = "CLI standby · click to start";
                 CoreText.Foreground = (Brush)FindResource("Muted");
                 CorePill.BorderBrush = (Brush)FindResource("Line2");
                 ServiceDetailText.Text = "Service is not running yet (CLI fallback active). Click Start to enable automatic ETW game detection.";
+            }
+        }
+
+        private void UpdateProcessCardHeadline()
+        {
+            int procs = _liveProcessCount > 0 ? _liveProcessCount : (_lastAudit?.TotalProcesses ?? _winState.LiveProcessCount);
+            if (procs <= 0) return;
+
+            StatRam.Text = $"{procs} Processes";
+            StatRam.Foreground = (Brush)FindResource(procs <= 130 ? "Accent" : "Text");
+
+            if (_lastClean != null)
+            {
+                int dropped = Math.Max(0, _lastClean.ProcessesBefore - _lastClean.ProcessesAfter);
+                double gb = _lastClean.RamReclaimedMb / 1024.0;
+                StatRamSub.Text = $"Down from {_lastClean.ProcessesBefore} (-{dropped}) · {_lastClean.ServicesStopped} services paused · +{gb:F1} GB freed";
+            }
+            else if (_lastAudit != null)
+            {
+                double gb = _lastAudit.EstimatedReclaimableRamMb / 1024.0;
+                StatRamSub.Text = $"{gb:F1} GB reclaimable · {_lastAudit.FreezeCount} bloat apps ready · keeps Games, Discord & AMO tools untouched.";
             }
         }
 
@@ -150,6 +183,12 @@ namespace ZeroState.UI
                 HeroSpecs.Text = $"{Environment.ProcessorCount} Logical Threads" + (string.IsNullOrEmpty(_machine.RamLabel) ? "" : $"  ·  {_machine.RamLabel}");
                 AddChip("Anti-cheat safe", "Accent");
                 AddChip("0% in-game UI", "Muted");
+            }
+
+            int liveProcs = _liveProcessCount > 0 ? _liveProcessCount : (_lastAudit?.TotalProcesses ?? _winState.LiveProcessCount);
+            if (liveProcs > 0)
+            {
+                AddChip($"{liveProcs} processes", liveProcs <= 130 ? "Accent" : "Warn");
             }
 
             if (_lastAudit != null)
@@ -209,6 +248,10 @@ namespace ZeroState.UI
             else
             {
                 AddTip("→", "Desktop detected: ZeroState unparks performance cores and fences OS noise onto your last logical cores.");
+            }
+            if (_winState.SvcHostCount > 24 && !_winState.SvcHostConsolidated)
+            {
+                AddTip("→", $"Windows is running {_winState.SvcHostCount} split svchost.exe processes. Turn on SvcHost Grouping in Optimizer to drop ~30 processes permanently after reboot.");
             }
             AddTip("→", "Need instant recovery in-game? Press Ctrl + Alt + Shift + R anytime — handled by the 1.5 MB native tray shield.");
         }
@@ -428,6 +471,11 @@ namespace ZeroState.UI
         private void RenderOptimizer()
         {
             // 1. Live Windows Optimizer toggles & Home Card #3 summary
+            OptSvcHost.IsChecked = _winState.SvcHostConsolidated;
+            OptSvcHostDetail.Text = _winState.SvcHostConsolidated
+                ? $"Consolidated ✓  Currently {_winState.SvcHostCount} svchost.exe processes — split hosts stay merged across reboots."
+                : $"Currently {_winState.SvcHostCount} split svchost.exe processes — enabling merges compatible hosts after reboot to keep Windows under 100 processes.";
+
             OptDvrOff.IsChecked = !_winState.GameDvrEnabled;
             OptDvrDetail.Text = _winState.GameDvrEnabled
                 ? "Currently ENABLED in Windows — disabling eliminates silent GPU capture overhead."
@@ -452,8 +500,8 @@ namespace ZeroState.UI
                 StatOpt.Text = "All Tuned ✓";
                 StatOpt.Foreground = (Brush)FindResource("Accent");
             }
-            StatOptSub.Text = (_winState.GameDvrEnabled ? "Xbox Game DVR active · " : "Game DVR off · ")
-                + (_winState.GameModeEnabled ? "Game Mode on · " : "Game Mode off · ")
+            StatOptSub.Text = (_winState.SvcHostConsolidated ? "SvcHost grouped · " : $"{_winState.SvcHostCount} svchosts · ")
+                + (_winState.GameDvrEnabled ? "DVR active · " : "DVR off · ")
                 + $"{gpuCount} GPU override{(gpuCount == 1 ? "" : "s")}";
 
             // 2. Live DirectX Discrete GPU Overrides list
@@ -578,14 +626,16 @@ namespace ZeroState.UI
             }
 
             _lastAudit = report;
+            if (_liveProcessCount == 0 && report.TotalProcesses > 0)
+                _liveProcessCount = report.TotalProcesses;
+
             double gb = report.EstimatedReclaimableRamMb / 1024.0;
-            StatRam.Text = $"{gb:F1} GB Ready";
-            StatRamSub.Text = $"{report.FreezeCount} safe-to-freeze · {report.ThrottleCount} throttle-only · {report.ProtectedCount} protected ({report.ScanDurationMs} ms)";
+            UpdateProcessCardHeadline();
 
             SafetyBadge.Visibility = Visibility.Visible;
             SafetyBadgeText.Text = $"{gb:F1}G";
             SafetyTitle.Text = $"{gb:F1} GB reclaimable across {report.FreezeCount} safe processes";
-            SafetySub.Text = $"Scanned {report.TotalProcesses} live processes in {report.ScanDurationMs} ms · {report.ProtectedCount} OS/Anti-Cheat protected · {report.ThrottleCount} audio/launcher kept alive.";
+            SafetySub.Text = $"Scanned {report.TotalProcesses} live processes in {report.ScanDurationMs} ms · {report.ProtectedCount} OS/Anti-Cheat/AMO protected · {report.ThrottleCount} audio/launcher kept alive.";
 
             RenderHero();
             RenderAuditRows();
@@ -756,7 +806,71 @@ namespace ZeroState.UI
             Toast(msg);
         }
 
-        // ---- Live Optimizer Handlers ----
+        // ---- Live Optimizer & Deep Clean Handlers ----
+        private async void CleanNow_Click(object s, RoutedEventArgs e)
+        {
+            if (_cleaning) return;
+            _cleaning = true;
+            CleanNowBtn.IsEnabled = false;
+            CleanNowBtn.Content = "Cleaning…";
+            Toast("Stopping non-essential services, clearing bloat & purging RAM…");
+
+            try
+            {
+                var report = await _client.DeepCleanNowAsync(stopServices: true, terminateBloat: true, purgeRam: true);
+                if (report == null)
+                {
+                    Toast("Clean failed — ensure ZeroStateCore Windows Service is running (Settings → Start service).");
+                    return;
+                }
+
+                _lastClean = report;
+                _liveProcessCount = report.ProcessesAfter;
+                _winState = await Task.Run(SystemScanner.ReadWindowsOptimizerState);
+
+                await PollStatusAndAutoExitAsync();
+                UpdateProcessCardHeadline();
+                RenderHero();
+                RenderOptimizer();
+                RenderMachineTips();
+                await RefreshAuditAsync(silent: true);
+
+                int dropped = Math.Max(0, report.ProcessesBefore - report.ProcessesAfter);
+                double freedGb = report.RamReclaimedMb / 1024.0;
+                Toast($"Cleaned in {report.DurationMs} ms: {report.ProcessesBefore} → {report.ProcessesAfter} processes (-{dropped}), {report.ServicesStopped} services paused, {report.BloatTerminated} bloat closed, +{freedGb:F1} GB freed.");
+            }
+            finally
+            {
+                CleanNowBtn.IsEnabled = true;
+                CleanNowBtn.Content = "Clean now";
+                _cleaning = false;
+            }
+        }
+
+        private async void OptSvcHost_Click(object s, RoutedEventArgs e)
+        {
+            bool enable = OptSvcHost.IsChecked == true;
+            Toast(enable
+                ? "Consolidating Windows Service Hosts (admin approval required)…"
+                : "Restoring default Windows SvcHost split threshold…");
+
+            int rc = await Elevation.RunAdminActionAsync(enable ? "svchost-consolidate" : "svchost-default");
+            _winState = await Task.Run(SystemScanner.ReadWindowsOptimizerState);
+            RenderOptimizer();
+            RenderMachineTips();
+
+            if (rc == 0)
+            {
+                Toast(enable
+                    ? "SvcHost grouping enabled — reboot once to merge ~40+ svchost.exe processes into ~14."
+                    : "Restored default Windows SvcHost split threshold (applies on next reboot).");
+            }
+            else
+            {
+                Toast("Canceled — administrator approval is required to update SvcHostSplitThresholdInKB.");
+            }
+        }
+
         private void OptDvrOff_Click(object s, RoutedEventArgs e)
         {
             bool disableDvr = OptDvrOff.IsChecked == true;
@@ -817,6 +931,15 @@ namespace ZeroState.UI
         private async void EmergencyRestore_Click(object s, RoutedEventArgs e)
         {
             var msg = await _client.EmergencyRestoreAsync();
+            _lastClean = null;
+            _winState = await Task.Run(SystemScanner.ReadWindowsOptimizerState);
+            _liveProcessCount = _winState.LiveProcessCount;
+            await PollStatusAndAutoExitAsync();
+            UpdateProcessCardHeadline();
+            RenderHero();
+            RenderOptimizer();
+            RenderMachineTips();
+            await RefreshAuditAsync(silent: true);
             Toast(msg);
         }
 

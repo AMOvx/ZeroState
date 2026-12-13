@@ -154,6 +154,11 @@ enum Commands {
         #[arg(long, value_enum, default_value_t = CliTier::Balanced)]
         tier: CliTier,
     },
+    /// Execute on-demand Deep Process & Memory Clean (stops non-essential services, trims bloat & RAM).
+    Clean {
+        #[arg(long)]
+        json: bool,
+    },
     /// Execute transactional rollback and restore Windows cleanly.
     Restore,
     /// Assign High-Performance Discrete GPU (`GpuPreference=2`) for a game `.exe` (Optimus laptop fixer).
@@ -255,6 +260,26 @@ fn main() -> Result<()> {
             let name = zs_common::normalize_exe_name(&target);
             let msg = orch.arm_target(0, target, name, tier.into(), None)?;
             println!("{msg}");
+            Ok(())
+        }
+        Some(Commands::Clean { json }) => {
+            let orch = orchestrator::Orchestrator::new(None)?;
+            let rep = orch.deep_clean_now(true, true, true)?;
+            if json {
+                println!("{}", serde_json::to_string_pretty(&rep)?);
+            } else {
+                println!(
+                    "ZeroState Deep Clean: {} -> {} processes (-{}), stopped {} services, removed {} bloat helpers, trimmed {} apps, reclaimed +{} MB RAM ({} ms)",
+                    rep.processes_before,
+                    rep.processes_after,
+                    rep.processes_before.saturating_sub(rep.processes_after),
+                    rep.services_stopped,
+                    rep.bloat_terminated,
+                    rep.apps_trimmed,
+                    rep.ram_reclaimed_mb,
+                    rep.duration_ms
+                );
+            }
             Ok(())
         }
         Some(Commands::Restore) => {

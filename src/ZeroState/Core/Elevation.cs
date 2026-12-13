@@ -72,6 +72,14 @@ namespace ZeroState.Core
                         var core = Paths.FindCoreExe();
                         if (core != null) RunHidden(core, "guard");
                     }
+                    else if (raw == "svchost-consolidate")
+                    {
+                        SystemScanner.SetSvcHostConsolidationElevated(true);
+                    }
+                    else if (raw == "svchost-default")
+                    {
+                        SystemScanner.SetSvcHostConsolidationElevated(false);
+                    }
                 }
                 catch (Exception ex)
                 {

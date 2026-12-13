@@ -150,7 +150,21 @@ pub struct SessionReport {
     pub bottleneck_advice: Vec<String>,
 }
 
-/// Commands sent from `ZeroStateUI.exe` or `ZeroStateTray.exe` to `ZeroStateDaemon.exe`.
+/// Result of a live on-demand Deep Process & Memory Clean (`DeepCleanNow`).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CleanReport {
+    pub processes_before: usize,
+    pub processes_after: usize,
+    pub services_stopped: usize,
+    pub bloat_terminated: usize,
+    pub apps_trimmed: usize,
+    pub ram_reclaimed_mb: u64,
+    pub ram_available_after_mb: u64,
+    pub ram_total_mb: u64,
+    pub duration_ms: u64,
+}
+
+/// Commands sent from `ZeroState.exe` or `ZeroStateCore.exe tray` to `ZeroStateCore.exe --service`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "cmd", content = "payload")]
 pub enum IpcCommand {
@@ -160,6 +174,15 @@ pub enum IpcCommand {
     DryRunScan {
         target_exe_hint: Option<String>,
         tier: IsolationTier,
+    },
+    /// On-demand desktop/background process & memory clean (stops non-essential services, terminates stateless bloat, trims RAM).
+    DeepCleanNow {
+        #[serde(default = "default_clean_true")]
+        stop_services: bool,
+        #[serde(default = "default_clean_true")]
+        terminate_bloat: bool,
+        #[serde(default = "default_clean_true")]
+        purge_ram: bool,
     },
     SyncProfiles(ProfileStore),
     AddManualExe {
@@ -200,7 +223,11 @@ pub enum IpcCommand {
     GetLastSessionReport,
 }
 
-/// Responses / push events sent from `ZeroStateDaemon.exe` to clients.
+fn default_clean_true() -> bool {
+    true
+}
+
+/// Responses / push events sent from `ZeroStateCore.exe` to clients.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "type", content = "data")]
 pub enum IpcResponse {
@@ -217,6 +244,10 @@ pub enum IpcResponse {
         ram_freed_mb: u64,
         frozen_process_count: usize,
         wfp_rule_count: usize,
+        #[serde(default)]
+        live_process_count: usize,
+        #[serde(default)]
+        paused_service_count: usize,
     },
     StateChanged {
         state: DaemonState,
@@ -225,6 +256,7 @@ pub enum IpcResponse {
     Hardware(HardwareSummary),
     Profiles(ProfileStore),
     DryRun(DryRunReport),
+    CleanResult(CleanReport),
     ConfigPresets(Vec<crate::config_optimizer::ConfigPresetInfo>),
     ConfigApplied(crate::config_optimizer::ConfigApplyResult),
     SessionReport(Option<SessionReport>),

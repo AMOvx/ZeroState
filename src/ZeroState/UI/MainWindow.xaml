@@ -115,11 +115,14 @@
               <UniformGrid Columns="3" Margin="-8,10,-8,0">
                 <Border Style="{StaticResource Card}" Margin="8">
                   <StackPanel>
-                    <TextBlock Style="{StaticResource Cap}" Text="RECLAIMABLE MEMORY"/>
+                    <TextBlock Style="{StaticResource Cap}" Text="PROCESSES &amp; MEMORY"/>
                     <TextBlock x:Name="StatRam" FontSize="22" FontWeight="SemiBold" Text="Scanning…"/>
                     <TextBlock x:Name="StatRamSub" Style="{StaticResource MutedT}" Margin="0,6,0,16" MinHeight="52"
-                               Text="5-stage safety scan previews every process before touching Windows."/>
-                    <Button Style="{StaticResource Primary}" Content="Run dry-run" Click="QuickAudit_Click" HorizontalAlignment="Left"/>
+                               Text="Stops non-essential services, trims bloat &amp; RAM while keeping Games, Discord &amp; AMO tools untouched."/>
+                    <StackPanel Orientation="Horizontal">
+                      <Button x:Name="CleanNowBtn" Style="{StaticResource Primary}" Content="Clean now" Click="CleanNow_Click" Margin="0,0,8,0"/>
+                      <Button x:Name="RestoreServicesBtn" Style="{StaticResource Ghost}" Content="Restore" Click="EmergencyRestore_Click" Visibility="Collapsed"/>
+                    </StackPanel>
                   </StackPanel>
                 </Border>
 
@@ -281,6 +284,13 @@
               <!-- Live Windows Toggles -->
               <Border Style="{StaticResource Card}" Margin="0,14,0,0" Padding="24,8">
                 <StackPanel>
+                  <CheckBox x:Name="OptSvcHost" Style="{StaticResource Switch}" Margin="0,12" Click="OptSvcHost_Click">
+                    <StackPanel>
+                      <TextBlock Text="Consolidate Windows Service Hosts (SvcHost Grouping)" FontWeight="SemiBold"/>
+                      <TextBlock x:Name="OptSvcHostDetail" Style="{StaticResource MutedT}" Text="Merges ~40+ split svchost.exe processes into ~14 shared hosts after reboot to keep Windows under 100 processes."/>
+                    </StackPanel>
+                  </CheckBox>
+                  <Border Height="1" Background="{StaticResource Line}"/>
                   <CheckBox x:Name="OptDvrOff" Style="{StaticResource Switch}" Margin="0,12" Click="OptDvrOff_Click">
                     <StackPanel>
                       <TextBlock Text="Disable Xbox Game DVR background capture" FontWeight="SemiBold"/>
@@ -356,8 +366,9 @@
                                Text="100% read-only dry-run verifying Authenticode signatures, PPL protection, anti-cheat immunity, and reclaimable RAM."/>
                   </StackPanel>
                   <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
-                    <Button Style="{StaticResource Ghost}" Content="Emergency restore" Click="EmergencyRestore_Click" Margin="0,0,10,0"/>
-                    <Button Style="{StaticResource Primary}" Content="Run 5-stage audit" Click="RunAudit_Click"/>
+                    <Button Style="{StaticResource Ghost}" Content="Restore" Click="EmergencyRestore_Click" Margin="0,0,10,0"/>
+                    <Button Style="{StaticResource Ghost}" Content="Re-scan" Click="RunAudit_Click" Margin="0,0,10,0"/>
+                    <Button Style="{StaticResource Primary}" Content="Clean now" Click="CleanNow_Click"/>
                   </StackPanel>
                 </Grid>
               </Border>

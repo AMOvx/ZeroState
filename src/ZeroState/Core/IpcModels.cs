@@ -121,5 +121,20 @@ namespace ZeroState.Core
         [JsonPropertyName("ram_freed_mb")] public ulong RamFreedMb { get; set; }
         [JsonPropertyName("frozen_process_count")] public int FrozenProcessCount { get; set; }
         [JsonPropertyName("wfp_rule_count")] public int WfpRuleCount { get; set; }
+        [JsonPropertyName("live_process_count")] public int LiveProcessCount { get; set; }
+        [JsonPropertyName("paused_service_count")] public int PausedServiceCount { get; set; }
+    }
+
+    public sealed class CleanReport
+    {
+        [JsonPropertyName("processes_before")] public int ProcessesBefore { get; set; }
+        [JsonPropertyName("processes_after")] public int ProcessesAfter { get; set; }
+        [JsonPropertyName("services_stopped")] public int ServicesStopped { get; set; }
+        [JsonPropertyName("bloat_terminated")] public int BloatTerminated { get; set; }
+        [JsonPropertyName("apps_trimmed")] public int AppsTrimmed { get; set; }
+        [JsonPropertyName("ram_reclaimed_mb")] public ulong RamReclaimedMb { get; set; }
+        [JsonPropertyName("ram_available_after_mb")] public ulong RamAvailableAfterMb { get; set; }
+        [JsonPropertyName("ram_total_mb")] public ulong RamTotalMb { get; set; }
+        [JsonPropertyName("duration_ms")] public ulong DurationMs { get; set; }
     }
 }

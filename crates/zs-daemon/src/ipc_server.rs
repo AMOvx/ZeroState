@@ -152,8 +152,16 @@ fn handle_client_connection(handle: HANDLE, orch: Arc<Orchestrator>) {
 fn dispatch_command(cmd: IpcCommand, orch: &Orchestrator) -> IpcResponse {
     match cmd {
         IpcCommand::GetStatus => {
-            let (state, active_target, active_tier, ram_freed_mb, frozen_process_count, wfp_rule_count) =
-                orch.get_status();
+            let (
+                state,
+                active_target,
+                active_tier,
+                ram_freed_mb,
+                frozen_process_count,
+                wfp_rule_count,
+                live_process_count,
+                paused_service_count,
+            ) = orch.get_status();
             IpcResponse::Status {
                 state,
                 active_target,
@@ -161,6 +169,8 @@ fn dispatch_command(cmd: IpcCommand, orch: &Orchestrator) -> IpcResponse {
                 ram_freed_mb,
                 frozen_process_count,
                 wfp_rule_count,
+                live_process_count,
+                paused_service_count,
             }
         }
         IpcCommand::GetHardwareSummary => IpcResponse::Hardware(orch.get_hardware_summary()),
@@ -170,6 +180,16 @@ fn dispatch_command(cmd: IpcCommand, orch: &Orchestrator) -> IpcResponse {
             tier,
         } => match orch.run_dry_scan(target_exe_hint.as_deref(), tier) {
             Ok(report) => IpcResponse::DryRun(report),
+            Err(e) => IpcResponse::Error {
+                message: e.to_string(),
+            },
+        },
+        IpcCommand::DeepCleanNow {
+            stop_services,
+            terminate_bloat,
+            purge_ram,
+        } => match orch.deep_clean_now(stop_services, terminate_bloat, purge_ram) {
+            Ok(report) => IpcResponse::CleanResult(report),
             Err(e) => IpcResponse::Error {
                 message: e.to_string(),
             },

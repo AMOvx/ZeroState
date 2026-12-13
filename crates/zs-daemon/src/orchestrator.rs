@@ -12,10 +12,10 @@ use std::time::Instant;
 use tracing::{info, warn};
 use zs_common::config_optimizer::{self, ConfigApplyResult, ConfigPresetInfo, ConfigPresetKind};
 use zs_common::ipc::{
-    DaemonState, DryRunReport, HardwareSummary, IsolationTier, PowerGovernorMode, ProcessBucket,
-    SessionReport, VramReclaimMode,
+    CleanReport, DaemonState, DryRunReport, HardwareSummary, IsolationTier, PowerGovernorMode,
+    ProcessBucket, SessionReport, VramReclaimMode,
 };
-use zs_common::journal::{DirtyStateJournal, JournalLoadResult};
+use zs_common::journal::{DirtyStateJournal, JournalLoadResult, PausedServiceRecord};
 use zs_common::profiles::{FolderWatchRule, GameProfile, ProfileStore};
 use zs_common::ruleset::RulesetIndex;
 use zs_common::{normalize_exe_name, DIRTY_LOCK_PATH, PROFILES_PATH};
@@ -49,6 +49,9 @@ struct OrchestratorInner {
     active_ram_freed_mb: u64,
     active_vram_actions: Vec<String>,
     active_throttled_count: usize,
+
+    // Services paused during on-demand desktop DeepCleanNow (restorable anytime)
+    desktop_paused_services: Vec<PausedServiceRecord>,
 
     // Post-session telemetry report for UI Bottleneck Advisor
     last_session_report: Option<SessionReport>,
@@ -104,12 +107,24 @@ impl Orchestrator {
                 active_ram_freed_mb: 0,
                 active_vram_actions: Vec::new(),
                 active_throttled_count: 0,
+                desktop_paused_services: Vec::new(),
                 last_session_report: None,
             }),
         }))
     }
 
-    pub fn get_status(&self) -> (DaemonState, Option<String>, Option<IsolationTier>, u64, usize, usize) {
+    pub fn get_status(
+        &self,
+    ) -> (
+        DaemonState,
+        Option<String>,
+        Option<IsolationTier>,
+        u64,
+        usize,
+        usize,
+        usize,
+        usize,
+    ) {
         let g = self.inner.lock().expect("orchestrator mutex");
         let frozen = g
             .active_journal
@@ -117,6 +132,13 @@ impl Orchestrator {
             .map(|j| j.modified_processes.iter().filter(|p| p.suspended).count())
             .unwrap_or(0);
         let wfp = g.active_wfp.as_ref().map(|w| w.rule_count()).unwrap_or(0);
+        let live_procs = zs_core::proc_control::count_live_processes();
+        let paused_svcs = g
+            .active_journal
+            .as_ref()
+            .map(|j| j.paused_services.len())
+            .unwrap_or(0)
+            + g.desktop_paused_services.len();
         (
             g.state,
             g.active_target_name.clone(),
@@ -124,6 +146,8 @@ impl Orchestrator {
             g.active_ram_freed_mb,
             frozen,
             wfp,
+            live_procs,
+            paused_svcs,
         )
     }
 
@@ -275,10 +299,20 @@ impl Orchestrator {
         let mut journal = DirtyStateJournal::new(&target_exe_name, target_pid);
         let _ = journal.write_atomic(&g.lock_path);
 
-        // 1. Pause non-essential background services (Tier 2/3)
+        // 1. Pause non-essential background services (merge any previously paused via DeepCleanNow)
+        journal.paused_services = std::mem::take(&mut g.desktop_paused_services);
         if matches!(tier, IsolationTier::Aggressive | IsolationTier::TotalBlackout) {
-            journal.paused_services =
+            let newly_paused =
                 zs_core::os_env::pause_non_essential_services(&g.ruleset.safe_to_pause_services);
+            for rec in newly_paused {
+                if !journal
+                    .paused_services
+                    .iter()
+                    .any(|p| p.service_name.eq_ignore_ascii_case(&rec.service_name))
+                {
+                    journal.paused_services.push(rec);
+                }
+            }
         }
 
         // 2. Hardware-Aware Power Governor (Laptop Shared-TDP vs. Desktop Unparked)
@@ -326,10 +360,12 @@ impl Orchestrator {
             journal.timer_resolution_requested = zs_core::os_env::set_precision_timer(true);
         }
 
-        // 6. Process Control: Throttle (`ThrottleOnly`) & Freeze+Trim (`Freeze`)
-        //    Target & Protected buckets are STRICTLY UNTOUCHED.
+        // 6. Process Control: Terminate stateless bloat helpers (Tier 2/3), Throttle (`ThrottleOnly`),
+        //    and Freeze+Trim (`Freeze`) remaining background userspace apps.
+        //    Target & Protected buckets (Games, Discord, Headroom, FrameForge, AirLock, VelvetRope, ZeroState) are STRICTLY UNTOUCHED.
         let quarantine_sets = g.hardware.quarantine_cpu_set_ids.clone();
         let mut throttled_count = 0usize;
+        let mut terminated_bloat_count = 0usize;
         for entry in &report.entries {
             match entry.bucket {
                 ProcessBucket::Protected | ProcessBucket::Target => {}
@@ -345,6 +381,17 @@ impl Orchestrator {
                     }
                 }
                 ProcessBucket::Freeze => {
+                    let lower = normalize_exe_name(&entry.exe_name);
+                    if matches!(tier, IsolationTier::Aggressive | IsolationTier::TotalBlackout)
+                        && g.ruleset.safe_to_terminate_stateless.contains(&lower)
+                        && zs_core::proc_control::terminate_verified_bloat(
+                            entry.pid,
+                            entry.creation_time_100ns,
+                        )
+                    {
+                        terminated_bloat_count += 1;
+                        continue;
+                    }
                     if let Some(rec) = zs_core::proc_control::apply_freeze_and_trim(
                         entry.pid,
                         entry.creation_time_100ns,
@@ -357,8 +404,8 @@ impl Orchestrator {
             }
         }
 
-        // 7. One-shot Standby RAM Purge at ARMING
-        let _ = zs_core::mem_purge::purge_standby_list_arm();
+        // 7. Full 3-stage Kernel Memory Reclaim (EmptyWorkingSets + FlushModified + PurgeStandby)
+        let _ = zs_core::mem_purge::purge_all_safe_memory();
 
         // 8. Tier 3 Deadlock-Free Shell Blackout (cleanly exit explorer.exe, never suspend)
         if tier == IsolationTier::TotalBlackout {
@@ -396,10 +443,139 @@ impl Orchestrator {
         g.state = DaemonState::Isolated;
 
         let summary = format!(
-            "ISOLATED for '{display_name}' ({tier:?}): froze {frozen_count} apps, throttled {throttled_count}, freed +{ram_freed} MB RAM"
+            "ISOLATED for '{display_name}' ({tier:?}): removed {terminated_bloat_count} bloat helpers, froze {frozen_count} apps, throttled {throttled_count}, freed +{ram_freed} MB RAM"
         );
         info!("{summary}");
         Ok(summary)
+    }
+
+    /// On-demand desktop & pre-game Deep Clean (`DeepCleanNow`):
+    /// - Stops curated non-essential Windows/vendor/DB services cleanly (recorded for 1-click Restore).
+    /// - Terminates verified stateless bloat helpers (WebView2, Widgets, Razer bloat, Intel telemetry, NVIDIA Overlay).
+    /// - Trims working sets of remaining background apps without closing user apps or touching Games, Discord, Headroom, FrameForge, AirLock, VelvetRope, Steam, or ZeroState.
+    /// - Runs 3-stage kernel memory reclaim (`EmptyWorkingSets` + `FlushModified` + `PurgeStandby`).
+    pub fn deep_clean_now(
+        &self,
+        stop_services: bool,
+        terminate_bloat: bool,
+        purge_ram: bool,
+    ) -> Result<CleanReport> {
+        let start = Instant::now();
+        let mut g = self.inner.lock().expect("orchestrator mutex");
+
+        let processes_before = zs_core::proc_control::count_live_processes();
+        let mem_before = zs_core::mem_purge::query_memory_snapshot();
+
+        // 1. Cleanly stop non-essential running Windows, vendor, RGB, telemetry, and idle DB services
+        let mut services_stopped = 0usize;
+        if stop_services {
+            let newly_paused =
+                zs_core::os_env::pause_non_essential_services(&g.ruleset.safe_to_pause_services);
+            services_stopped = newly_paused.len();
+            for rec in newly_paused {
+                if !g
+                    .desktop_paused_services
+                    .iter()
+                    .any(|p| p.service_name.eq_ignore_ascii_case(&rec.service_name))
+                {
+                    g.desktop_paused_services.push(rec);
+                }
+            }
+            // Write paused services into dirty_state.lock if idle so Boot Guard can restore on unexpected shutdown
+            if g.state == DaemonState::Idle && !g.desktop_paused_services.is_empty() {
+                let mut journal = DirtyStateJournal::new("desktop_clean", 0);
+                journal.paused_services = g.desktop_paused_services.clone();
+                let _ = journal.write_atomic(&g.lock_path);
+            }
+            if services_stopped > 0 {
+                // Brief grace period so stopped services and child conhost.exe instances exit cleanly
+                std::thread::sleep(std::time::Duration::from_millis(350));
+            }
+        }
+
+        // 2. Run 5-Stage Safety Engine scan and strip ONLY curated stateless bloat helpers + trim remaining background apps
+        let keep_alive = g.profiles.global_keep_alive_apps.clone();
+        let report = g
+            .safety
+            .run_dry_scan(None, &keep_alive, IsolationTier::Aggressive)?;
+
+        let mut bloat_terminated = 0usize;
+        let mut apps_trimmed = 0usize;
+
+        for entry in &report.entries {
+            match entry.bucket {
+                ProcessBucket::Protected | ProcessBucket::Target => {}
+                ProcessBucket::ThrottleOnly => {
+                    if purge_ram
+                        && zs_core::proc_control::trim_working_set_verified(
+                            entry.pid,
+                            entry.creation_time_100ns,
+                        )
+                    {
+                        apps_trimmed += 1;
+                    }
+                }
+                ProcessBucket::Freeze => {
+                    let lower = normalize_exe_name(&entry.exe_name);
+                    if terminate_bloat && g.ruleset.safe_to_terminate_stateless.contains(&lower) {
+                        if zs_core::proc_control::terminate_verified_bloat(
+                            entry.pid,
+                            entry.creation_time_100ns,
+                        ) {
+                            bloat_terminated += 1;
+                            continue;
+                        }
+                    }
+                    // For general user apps open on desktop: never kill or throttle priority — only trim unused working-set RAM
+                    if purge_ram
+                        && zs_core::proc_control::trim_working_set_verified(
+                            entry.pid,
+                            entry.creation_time_100ns,
+                        )
+                    {
+                        apps_trimmed += 1;
+                    }
+                }
+            }
+        }
+
+        // 3. Full 3-stage kernel memory reclaim (EmptyWorkingSets -> FlushModified -> PurgeStandby)
+        if purge_ram {
+            let _ = zs_core::mem_purge::purge_all_safe_memory();
+        }
+
+        // Brief settle so OS finishes reaping terminated bloat processes for an honest count
+        std::thread::sleep(std::time::Duration::from_millis(250));
+
+        let processes_after = zs_core::proc_control::count_live_processes();
+        let mem_after = zs_core::mem_purge::query_memory_snapshot();
+        let ram_reclaimed_mb = mem_after
+            .available_physical_mb
+            .saturating_sub(mem_before.available_physical_mb);
+
+        let clean = CleanReport {
+            processes_before,
+            processes_after,
+            services_stopped,
+            bloat_terminated,
+            apps_trimmed,
+            ram_reclaimed_mb,
+            ram_available_after_mb: mem_after.available_physical_mb,
+            ram_total_mb: mem_after.total_physical_mb,
+            duration_ms: start.elapsed().as_millis() as u64,
+        };
+
+        info!(
+            before = clean.processes_before,
+            after = clean.processes_after,
+            services = clean.services_stopped,
+            bloat = clean.bloat_terminated,
+            ram_mb = clean.ram_reclaimed_mb,
+            ms = clean.duration_ms,
+            "ZeroState DeepCleanNow completed cleanly"
+        );
+
+        Ok(clean)
     }
 
     /// Handle a background process waking up mid-session while `ISOLATED` (e.g., Windows/Adobe Updater).
@@ -409,7 +585,11 @@ impl Orchestrator {
             return;
         }
         let lower = normalize_exe_name(image_name);
-        if g.ruleset.safe_to_freeze_userspace.contains(&lower) {
+        if lower != "msedgewebview2.exe" && g.ruleset.safe_to_terminate_stateless.contains(&lower) {
+            if zs_core::proc_control::terminate_verified_bloat(pid, 0) {
+                info!(pid, exe = %lower, "Terminated mid-session stateless bloat respawn cleanly");
+            }
+        } else if g.ruleset.safe_to_freeze_userspace.contains(&lower) {
             let qsets = g.hardware.quarantine_cpu_set_ids.clone();
             if let Some(rec) = zs_core::proc_control::apply_freeze_and_trim(pid, 0, &lower, &qsets) {
                 info!(pid, exe = %lower, "Froze mid-session background updater cleanly");
@@ -425,14 +605,27 @@ impl Orchestrator {
     }
 
     /// Execute strict reverse-order ACID teardown (`ISOLATED -> RESTORING -> IDLE`)
-    /// and generate the Post-Session Bottleneck Advisor Report.
+    /// and restore any services paused by `DeepCleanNow`.
     pub fn restore_session(&self) -> Result<String> {
         let mut g = self.inner.lock().expect("orchestrator mutex");
         if g.state == DaemonState::Idle && g.active_journal.is_none() {
-            // Still ensure no stale lockfile remains on disk
+            let mut restored_desktop_svcs = 0usize;
+            if !g.desktop_paused_services.is_empty() {
+                let svcs = std::mem::take(&mut g.desktop_paused_services);
+                restored_desktop_svcs = zs_core::os_env::restore_paused_services(&svcs);
+                let _ = DirtyStateJournal::clear(&g.lock_path);
+            }
             if let JournalLoadResult::Dirty(stale) = DirtyStateJournal::load_safe(&g.lock_path) {
-                let _ = zs_core::rollback::execute_rollback(&stale, &g.lock_path);
-                return Ok("Restored stale dirty_state.lock cleanly.".to_string());
+                let summary = zs_core::rollback::execute_rollback(&stale, &g.lock_path)?;
+                return Ok(format!(
+                    "Restored Windows cleanly ({} services restarted).",
+                    summary.services_restarted + restored_desktop_svcs
+                ));
+            }
+            if restored_desktop_svcs > 0 {
+                return Ok(format!(
+                    "Restored {restored_desktop_svcs} paused background services cleanly."
+                ));
             }
             return Ok("ZeroState is already IDLE and clean.".to_string());
         }

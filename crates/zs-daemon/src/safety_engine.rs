@@ -282,6 +282,7 @@ impl SafetyEngine {
                 || self.ruleset.protected_anticheat.contains(&lower_exe)
                 || self.ruleset.throttle_only_launchers.contains(&lower_exe)
                 || self.ruleset.safe_to_freeze_userspace.contains(&lower_exe)
+                || self.ruleset.safe_to_terminate_stateless.contains(&lower_exe)
                 || self.ruleset.vram_heavy_apps.contains_key(&lower_exe);
 
             if !already_known {
@@ -374,6 +375,61 @@ pub fn classify_snapshot(
         }
     }
 
+    // Collect roots for protected user applications (AMO suite, Discord, ZeroState, overlays, keep-alive)
+    // and game launchers so their child helpers (e.g. FrameForge's msedgewebview2.exe tree) are NEVER touched.
+    const PROTECTED_USER_APP_ROOTS: &[&str] = &[
+        "frameforge.exe",
+        "headroom.exe",
+        "airlock.exe",
+        "airlockcore.exe",
+        "velvetrope.exe",
+        "discord.exe",
+        "discordptb.exe",
+        "discordcanary.exe",
+        "discordsystemhelper.exe",
+        "zerostate.exe",
+        "zerostatecore.exe",
+        "rtss.exe",
+        "msiafterburner.exe",
+        "obs64.exe",
+    ];
+
+    let mut protected_descendant_pids: HashMap<u32, String> = HashMap::new();
+    let mut launcher_descendant_pids: HashMap<u32, String> = HashMap::new();
+
+    for p in processes {
+        let norm = normalize_exe_name(&p.exe_name);
+        if PROTECTED_USER_APP_ROOTS.contains(&norm.as_str()) || keep_alive_set.contains(&norm) {
+            let mut stack = vec![p.pid];
+            let mut visited = HashSet::new();
+            visited.insert(p.pid);
+            while let Some(node) = stack.pop() {
+                if let Some(kids) = children_by_pid.get(&node) {
+                    for &kid in kids {
+                        if visited.insert(kid) {
+                            protected_descendant_pids.entry(kid).or_insert_with(|| norm.clone());
+                            stack.push(kid);
+                        }
+                    }
+                }
+            }
+        } else if ruleset.throttle_only_launchers.contains(&norm) {
+            let mut stack = vec![p.pid];
+            let mut visited = HashSet::new();
+            visited.insert(p.pid);
+            while let Some(node) = stack.pop() {
+                if let Some(kids) = children_by_pid.get(&node) {
+                    for &kid in kids {
+                        if visited.insert(kid) {
+                            launcher_descendant_pids.entry(kid).or_insert_with(|| norm.clone());
+                            stack.push(kid);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     processes
         .iter()
         .map(|p| {
@@ -386,6 +442,8 @@ pub fn classify_snapshot(
                 ruleset,
                 &target_pids,
                 &lineage_protected_pids,
+                &protected_descendant_pids,
+                &launcher_descendant_pids,
                 &keep_alive_set,
                 tier,
             );
@@ -407,12 +465,15 @@ pub fn classify_snapshot(
         .collect()
 }
 
+#[allow(clippy::too_many_arguments)]
 fn classify_single_process(
     p: &RawProcessInfo,
     lower_exe: &str,
     ruleset: &RulesetIndex,
     target_pids: &HashSet<u32>,
     lineage_pids: &HashSet<u32>,
+    protected_descendant_pids: &HashMap<u32, String>,
+    launcher_descendant_pids: &HashMap<u32, String>,
     keep_alive_set: &HashSet<String>,
     tier: IsolationTier,
 ) -> (ProcessBucket, String) {
@@ -424,7 +485,7 @@ fn classify_single_process(
         );
     }
 
-    // Stage 1: Kernel, PPL, Session-0 OS Shield, and Anti-Cheat Shield
+    // Stage 1: Kernel, PPL, Session-0 OS Shield, AMO/Comms Shield, and Anti-Cheat Shield
     if p.pid == 0 || p.pid == 4 || p.is_ppl {
         return (
             ProcessBucket::Protected,
@@ -434,13 +495,19 @@ fn classify_single_process(
     if ruleset.protected_os.contains(lower_exe) {
         return (
             ProcessBucket::Protected,
-            "Stage 1: Immutable Windows OS / ZeroState core".to_string(),
+            "Stage 1: Immutable Windows OS / AMO / ZeroState core".to_string(),
         );
     }
     if ruleset.protected_anticheat.contains(lower_exe) {
         return (
             ProcessBucket::Protected,
             "Stage 1: Protected Anti-Cheat service/binary".to_string(),
+        );
+    }
+    if let Some(root_app) = protected_descendant_pids.get(&p.pid) {
+        return (
+            ProcessBucket::Protected,
+            format!("Stage 1: Child helper of protected app ({root_app})"),
         );
     }
     if p.access_denied_query {
@@ -472,11 +539,17 @@ fn classify_single_process(
         );
     }
 
-    // Stage 2b: Known DRM / Anti-Cheat Heartbeat Launchers
+    // Stage 2b: Known DRM / Anti-Cheat Heartbeat Launchers and their child helpers
     if ruleset.throttle_only_launchers.contains(lower_exe) {
         return (
             ProcessBucket::ThrottleOnly,
             "Stage 2: Game launcher DRM heartbeat (EcoQoS + Core Quarantine only)".to_string(),
+        );
+    }
+    if let Some(launcher) = launcher_descendant_pids.get(&p.pid) {
+        return (
+            ProcessBucket::ThrottleOnly,
+            format!("Stage 2: Child helper of game launcher ({launcher})"),
         );
     }
 
@@ -488,8 +561,20 @@ fn classify_single_process(
         );
     }
 
-    // Stage 5a: Curated Safe-to-Freeze / VRAM-Heavy userspace apps
-    // Checked before broad Microsoft/OEM signer fallback for known bloatware (e.g., OneDrive, Widgets, Teams, Edge).
+    // Stage 5a: Curated Safe-to-Terminate Stateless Bloat / Safe-to-Freeze / VRAM-Heavy userspace apps
+    // Checked before broad Microsoft/OEM signer fallback for known bloatware (Widgets, WebView2, Razer, Intel DSA, NVIDIA Overlay).
+    if ruleset.safe_to_terminate_stateless.contains(lower_exe) {
+        return match tier {
+            IsolationTier::Balanced => (
+                ProcessBucket::ThrottleOnly,
+                "Stage 5: Stateless background bloat helper (Tier 1 Balanced -> EcoQoS)".to_string(),
+            ),
+            IsolationTier::Aggressive | IsolationTier::TotalBlackout => (
+                ProcessBucket::Freeze,
+                "Stage 5: Stateless bloat helper (cleanly removable on purge/gaming)".to_string(),
+            ),
+        };
+    }
     if ruleset.safe_to_freeze_userspace.contains(lower_exe)
         || ruleset.vram_heavy_apps.contains_key(lower_exe)
     {
@@ -801,8 +886,8 @@ mod tests {
         assert_eq!(bucket_of("steam.exe"), ProcessBucket::ThrottleOnly);
         assert_eq!(bucket_of("custom_mod_helper.exe"), ProcessBucket::ThrottleOnly);
 
-        // Keep-alive app is throttled, never frozen
-        assert_eq!(bucket_of("Discord.exe"), ProcessBucket::ThrottleOnly);
+        // Discord is unconditionally Stage-1 Protected so voice comms are never throttled or disrupted
+        assert_eq!(bucket_of("Discord.exe"), ProcessBucket::Protected);
 
         // Curated bloatware / browsers are frozen in Tier 2 Aggressive
         assert_eq!(bucket_of("OneDrive.exe"), ProcessBucket::Freeze);
@@ -812,5 +897,45 @@ mod tests {
             .find(|e| e.exe_name == "chrome.exe")
             .unwrap()
             .vram_heavy_flag);
+    }
+
+    #[test]
+    fn safety_engine_protects_amo_webview_descendants_while_flagging_search_webview() {
+        let rules = RulesetIndex::load_embedded().expect("rules");
+        let procs = vec![
+            mk_proc(4284, 4, "explorer.exe", Some(r"C:\Windows\explorer.exe"), false, Some("Microsoft Windows")),
+            // FrameForge + nested WebView2 children MUST stay Protected
+            mk_proc(18772, 4284, "FrameForge.exe", Some(r"C:\Program Files\FrameForge\FrameForge.exe"), false, None),
+            mk_proc(7832, 18772, "msedgewebview2.exe", Some(r"C:\Program Files (x86)\Microsoft\EdgeWebView\msedgewebview2.exe"), false, Some("Microsoft Corporation")),
+            mk_proc(9696, 7832, "msedgewebview2.exe", Some(r"C:\Program Files (x86)\Microsoft\EdgeWebView\msedgewebview2.exe"), false, Some("Microsoft Corporation")),
+            // Other AMO tools MUST stay Protected
+            mk_proc(15552, 4284, "Headroom.exe", Some(r"C:\Program Files\Headroom\Headroom.exe"), false, None),
+            mk_proc(13636, 2008, "AirlockCore.exe", Some(r"C:\Program Files\Airlock\AirlockCore.exe"), false, None),
+            mk_proc(14000, 4284, "VelvetRope.exe", Some(r"C:\Program Files\VelvetRope\VelvetRope.exe"), false, None),
+            // SearchHost + its WebView2 bloat MUST be Freeze (eligible for stateless termination)
+            mk_proc(12820, 4284, "SearchHost.exe", Some(r"C:\Windows\SystemApps\SearchHost.exe"), false, Some("Microsoft Windows")),
+            mk_proc(13044, 12820, "msedgewebview2.exe", Some(r"C:\Program Files (x86)\Microsoft\EdgeWebView\msedgewebview2.exe"), false, Some("Microsoft Corporation")),
+            mk_proc(13412, 13044, "msedgewebview2.exe", Some(r"C:\Program Files (x86)\Microsoft\EdgeWebView\msedgewebview2.exe"), false, Some("Microsoft Corporation")),
+        ];
+
+        let classified = classify_snapshot(&procs, &rules, None, &[], IsolationTier::Aggressive);
+        let bucket_of_pid = |pid: u32| {
+            classified
+                .iter()
+                .find(|e| e.pid == pid)
+                .expect("pid must exist")
+                .bucket
+        };
+
+        assert_eq!(bucket_of_pid(18772), ProcessBucket::Protected);
+        assert_eq!(bucket_of_pid(7832), ProcessBucket::Protected);
+        assert_eq!(bucket_of_pid(9696), ProcessBucket::Protected);
+        assert_eq!(bucket_of_pid(15552), ProcessBucket::Protected);
+        assert_eq!(bucket_of_pid(13636), ProcessBucket::Protected);
+        assert_eq!(bucket_of_pid(14000), ProcessBucket::Protected);
+
+        assert_eq!(bucket_of_pid(12820), ProcessBucket::Freeze);
+        assert_eq!(bucket_of_pid(13044), ProcessBucket::Freeze);
+        assert_eq!(bucket_of_pid(13412), ProcessBucket::Freeze);
     }
 }

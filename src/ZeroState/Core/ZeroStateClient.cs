@@ -68,6 +68,27 @@ namespace ZeroState.Core
             return string.IsNullOrWhiteSpace(cliJson) ? null : JsonSerializer.Deserialize<DryRunReport>(cliJson);
         }
 
+        public async Task<CleanReport?> DeepCleanNowAsync(bool stopServices = true, bool terminateBloat = true, bool purgeRam = true)
+        {
+            var resp = await SendRawAsync(new
+            {
+                cmd = "DeepCleanNow",
+                payload = new
+                {
+                    stop_services = stopServices,
+                    terminate_bloat = terminateBloat,
+                    purge_ram = purgeRam
+                }
+            }, 30000);
+
+            if (resp != null && resp.RootElement.TryGetProperty("type", out var t) && t.GetString() == "CleanResult"
+                && resp.RootElement.TryGetProperty("data", out var data))
+                return JsonSerializer.Deserialize<CleanReport>(data.GetRawText());
+
+            var cliJson = await RunCoreCliAsync("clean --json");
+            return string.IsNullOrWhiteSpace(cliJson) ? null : JsonSerializer.Deserialize<CleanReport>(cliJson);
+        }
+
         public async Task<ProfileStore> GetProfilesAsync()
         {
             var resp = await SendRawAsync(new { cmd = "GetProfiles" }, 1000);

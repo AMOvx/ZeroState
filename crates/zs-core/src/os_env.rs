@@ -24,10 +24,12 @@ use windows::Win32::System::Registry::{
     REG_DWORD, REG_OPTION_NON_VOLATILE, REG_SZ,
 };
 use windows::Win32::System::Services::{
-    CloseServiceHandle, ControlService, OpenSCManagerW, OpenServiceW, QueryServiceStatusEx,
-    StartServiceW, SC_HANDLE, SC_MANAGER_CONNECT, SC_STATUS_PROCESS_INFO, SERVICE_CONTROL_STOP,
-    SERVICE_QUERY_STATUS, SERVICE_RUNNING, SERVICE_START, SERVICE_STATUS,
-    SERVICE_STATUS_PROCESS, SERVICE_STOP,
+    CloseServiceHandle, ControlService, EnumDependentServicesW, EnumServicesStatusExW,
+    OpenSCManagerW, OpenServiceW, QueryServiceStatusEx, StartServiceW, ENUM_SERVICE_STATUSW,
+    ENUM_SERVICE_STATUS_PROCESSW, SC_ENUM_PROCESS_INFO, SC_HANDLE, SC_MANAGER_CONNECT,
+    SC_MANAGER_ENUMERATE_SERVICE, SC_STATUS_PROCESS_INFO, SERVICE_ACTIVE, SERVICE_CONTROL_STOP,
+    SERVICE_ENUMERATE_DEPENDENTS, SERVICE_QUERY_STATUS, SERVICE_RUNNING, SERVICE_START,
+    SERVICE_STATUS, SERVICE_STATUS_PROCESS, SERVICE_STOP, SERVICE_WIN32,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     FindWindowW, PostMessageW, SystemParametersInfoW, ANIMATIONINFO, SPIF_SENDCHANGE,
@@ -208,26 +210,266 @@ impl Drop for ScHandleGuard {
     }
 }
 
-/// Pause/stop only currently-running non-critical Windows services and return rollback records.
-pub fn pause_non_essential_services(service_names: &[String]) -> Vec<PausedServiceRecord> {
-    // SAFETY: Connecting to local Service Control Manager with `SC_MANAGER_CONNECT`.
-    let Ok(scm_raw) = (unsafe { OpenSCManagerW(PCWSTR::null(), PCWSTR::null(), SC_MANAGER_CONNECT) }) else {
+/// Hardcoded critical service denylist: audio, Bluetooth (Headroom), laptop thermal (DPTF),
+/// display drivers, networking/VPN, security, Steam, PresentMon (FrameForge), and ZeroState itself.
+fn is_hard_protected_service(service_name: &str) -> bool {
+    let low = service_name.to_ascii_lowercase();
+    const EXACT: &[&str] = &[
+        "zerostatecore",
+        "zerostatedaemon",
+        "audiosrv",
+        "audioendpointbuilder",
+        "rtkaudiouniversalservice",
+        "dolbydaxapi",
+        "intelaudioservice",
+        "bthserv",
+        "btagservice",
+        "bthavctpsvc",
+        "nvdisplay.containerlocalsystem",
+        "nvcontainerlocalsystem",
+        "esifsvc",
+        "cphs",
+        "cplspcon",
+        "igfxcuiservice2.0.0.0",
+        "gameinputredistservice",
+        "hidhidewatchdog.exe",
+        "presentmonsharedservice",
+        "steam client service",
+        "cloudflarewarp",
+        "exitlagpmservice",
+        "wlansvc",
+        "dhcp",
+        "dnscache",
+        "nsi",
+        "wcmsvc",
+        "netprofm",
+        "ncbservice",
+        "bfe",
+        "mpssvc",
+        "iphlpsvc",
+        "winhttpautoproxysvc",
+        "rasman",
+        "sstpsvc",
+        "windefend",
+        "mdcoresvc",
+        "wdnissvc",
+        "securityhealthservice",
+        "wscsvc",
+        "ngcsvc",
+        "ngcctnrsvc",
+        "webthreatdefsvc",
+        "rpcss",
+        "rpceptmapper",
+        "dcomlaunch",
+        "lsm",
+        "brokerinfrastructure",
+        "plugplay",
+        "power",
+        "profsvc",
+        "samss",
+        "vaultsvc",
+        "keyiso",
+        "cryptsvc",
+        "eventlog",
+        "eventsystem",
+        "coremessagingregistrar",
+        "staterepository",
+        "usermanager",
+        "schedule",
+        "appinfo",
+        "systemeventsbroker",
+        "timebrokersvc",
+        "sens",
+        "shellhwdetection",
+        "themes",
+        "fontcache",
+        "textinputmanagementservice",
+        "winmgmt",
+        "storsvc",
+        "hidserv",
+        "deviceassociationservice",
+        "dispbrokerdesktopsvc",
+        "displayenhancementservice",
+        "lanmanworkstation",
+        "lanmanserver",
+    ];
+    if EXACT.contains(&low.as_str()) {
+        return true;
+    }
+    low.starts_with("bluetoothuserservice_")
+        || low.starts_with("zerostate")
+        || low.starts_with("airlock")
+        || low.starts_with("headroom")
+        || low.starts_with("frameforge")
+        || low.starts_with("velvetrope")
+}
+
+/// Match a live Windows service name against a curated pattern (exact case-insensitive or trailing `*` prefix).
+fn service_matches_pattern(live_name: &str, pattern: &str) -> bool {
+    if let Some(prefix) = pattern.strip_suffix('*') {
+        live_name.len() >= prefix.len()
+            && live_name[..prefix.len()].eq_ignore_ascii_case(prefix)
+    } else {
+        live_name.eq_ignore_ascii_case(pattern)
+    }
+}
+
+/// Enumerate all currently running Win32 services on the local machine via `EnumServicesStatusExW`.
+fn enumerate_running_services(scm: SC_HANDLE) -> Vec<String> {
+    let mut bytes_needed = 0u32;
+    let mut services_returned = 0u32;
+    let mut resume_handle = 0u32;
+
+    let _ = unsafe {
+        EnumServicesStatusExW(
+            scm,
+            SC_ENUM_PROCESS_INFO,
+            SERVICE_WIN32,
+            SERVICE_ACTIVE,
+            None,
+            &mut bytes_needed,
+            &mut services_returned,
+            Some(&mut resume_handle),
+            PCWSTR::null(),
+        )
+    };
+    if bytes_needed == 0 {
+        return Vec::new();
+    }
+
+    let mut buf = vec![0u8; bytes_needed as usize + 4096];
+    resume_handle = 0;
+    if unsafe {
+        EnumServicesStatusExW(
+            scm,
+            SC_ENUM_PROCESS_INFO,
+            SERVICE_WIN32,
+            SERVICE_ACTIVE,
+            Some(&mut buf),
+            &mut bytes_needed,
+            &mut services_returned,
+            Some(&mut resume_handle),
+            PCWSTR::null(),
+        )
+    }
+    .is_err()
+    {
+        return Vec::new();
+    }
+
+    let entries = unsafe {
+        std::slice::from_raw_parts(
+            buf.as_ptr().cast::<ENUM_SERVICE_STATUS_PROCESSW>(),
+            services_returned as usize,
+        )
+    };
+
+    let mut names = Vec::with_capacity(entries.len());
+    for entry in entries {
+        if entry.ServiceStatusProcess.dwCurrentState == SERVICE_RUNNING
+            && !entry.lpServiceName.is_null()
+        {
+            if let Ok(s) = unsafe { entry.lpServiceName.to_string() } {
+                names.push(s);
+            }
+        }
+    }
+    names
+}
+
+/// Stop any active dependent services cleanly (if not hard-protected) before stopping `svc`.
+fn stop_active_dependents(scm: SC_HANDLE, svc: SC_HANDLE, paused: &mut Vec<PausedServiceRecord>) -> bool {
+    let mut bytes_needed = 0u32;
+    let mut count = 0u32;
+    let _ = unsafe {
+        EnumDependentServicesW(svc, SERVICE_ACTIVE, None, 0, &mut bytes_needed, &mut count)
+    };
+    if bytes_needed == 0 {
+        return true;
+    }
+
+    let mut buf = vec![0u8; bytes_needed as usize + 1024];
+    if unsafe {
+        EnumDependentServicesW(
+            svc,
+            SERVICE_ACTIVE,
+            Some(buf.as_mut_ptr().cast::<ENUM_SERVICE_STATUSW>()),
+            buf.len() as u32,
+            &mut bytes_needed,
+            &mut count,
+        )
+    }
+    .is_err()
+    {
+        return true;
+    }
+
+    let deps = unsafe {
+        std::slice::from_raw_parts(buf.as_ptr().cast::<ENUM_SERVICE_STATUSW>(), count as usize)
+    };
+
+    for dep in deps {
+        if dep.lpServiceName.is_null() {
+            continue;
+        }
+        let Ok(dep_name) = (unsafe { dep.lpServiceName.to_string() }) else {
+            continue;
+        };
+        if is_hard_protected_service(&dep_name) {
+            // Never stop a service if a protected critical service depends on it!
+            return false;
+        }
+        let wide = to_wide_nul(&dep_name);
+        if let Ok(dep_raw) = unsafe { OpenServiceW(scm, PCWSTR(wide.as_ptr()), SERVICE_QUERY_STATUS | SERVICE_STOP) } {
+            let dep_h = ScHandleGuard(dep_raw);
+            let mut st = SERVICE_STATUS::default();
+            if unsafe { ControlService(dep_h.0, SERVICE_CONTROL_STOP, &mut st) }.is_ok() {
+                if !paused.iter().any(|p| p.service_name.eq_ignore_ascii_case(&dep_name)) {
+                    paused.push(PausedServiceRecord {
+                        service_name: dep_name,
+                        was_running: true,
+                    });
+                }
+            }
+        }
+    }
+    true
+}
+
+/// Pause/stop all currently-running non-critical Windows/vendor services matching `patterns`
+/// (supports exact names and trailing `*` prefixes for per-user services like `WpnUserService_*`).
+pub fn pause_non_essential_services(patterns: &[String]) -> Vec<PausedServiceRecord> {
+    let Ok(scm_raw) = (unsafe {
+        OpenSCManagerW(
+            PCWSTR::null(),
+            PCWSTR::null(),
+            SC_MANAGER_CONNECT | SC_MANAGER_ENUMERATE_SERVICE,
+        )
+    }) else {
         debug!("OpenSCManagerW failed; skipping service pause");
         return Vec::new();
     };
     let scm = ScHandleGuard(scm_raw);
+    let running = enumerate_running_services(scm.0);
     let mut paused = Vec::new();
 
-    for name in service_names {
-        let mut wide: Vec<u16> = OsStr::new(name).encode_wide().collect();
-        wide.push(0);
+    for name in running {
+        if is_hard_protected_service(&name) {
+            continue;
+        }
+        if !patterns.iter().any(|p| service_matches_pattern(&name, p)) {
+            continue;
+        }
+        if paused.iter().any(|r: &PausedServiceRecord| r.service_name.eq_ignore_ascii_case(&name)) {
+            continue;
+        }
 
-        // SAFETY: Valid SCM handle and NUL-terminated service name.
+        let wide = to_wide_nul(&name);
         let Ok(svc_raw) = (unsafe {
             OpenServiceW(
                 scm.0,
                 PCWSTR(wide.as_ptr()),
-                SERVICE_QUERY_STATUS | SERVICE_STOP,
+                SERVICE_QUERY_STATUS | SERVICE_STOP | SERVICE_ENUMERATE_DEPENDENTS,
             )
         }) else {
             continue;
@@ -237,13 +479,16 @@ pub fn pause_non_essential_services(service_names: &[String]) -> Vec<PausedServi
         if !is_service_running(svc.0) {
             continue;
         }
+        if !stop_active_dependents(scm.0, svc.0, &mut paused) {
+            debug!(service = %name, "Skipping service because a protected service depends on it");
+            continue;
+        }
 
         let mut status = SERVICE_STATUS::default();
-        // SAFETY: Valid service handle opened with `SERVICE_STOP`.
         if unsafe { ControlService(svc.0, SERVICE_CONTROL_STOP, &mut status) }.is_ok() {
-            info!(service = %name, "Stopped non-essential background service during isolation");
+            info!(service = %name, "Stopped non-essential background service cleanly");
             paused.push(PausedServiceRecord {
-                service_name: name.clone(),
+                service_name: name,
                 was_running: true,
             });
         }
@@ -252,25 +497,25 @@ pub fn pause_non_essential_services(service_names: &[String]) -> Vec<PausedServi
     paused
 }
 
-/// Query which services from a list are currently running (used for `baseline_snapshot.json`).
-pub fn query_running_services(service_names: &[String]) -> Vec<String> {
-    let Ok(scm_raw) = (unsafe { OpenSCManagerW(PCWSTR::null(), PCWSTR::null(), SC_MANAGER_CONNECT) }) else {
+/// Query which services matching `patterns` are currently running (used for `baseline_snapshot.json`).
+pub fn query_running_services(patterns: &[String]) -> Vec<String> {
+    let Ok(scm_raw) = (unsafe {
+        OpenSCManagerW(
+            PCWSTR::null(),
+            PCWSTR::null(),
+            SC_MANAGER_CONNECT | SC_MANAGER_ENUMERATE_SERVICE,
+        )
+    }) else {
         return Vec::new();
     };
     let scm = ScHandleGuard(scm_raw);
-    let mut running = Vec::new();
-
-    for name in service_names {
-        let mut wide: Vec<u16> = OsStr::new(name).encode_wide().collect();
-        wide.push(0);
-        if let Ok(svc_raw) = unsafe { OpenServiceW(scm.0, PCWSTR(wide.as_ptr()), SERVICE_QUERY_STATUS) } {
-            let svc = ScHandleGuard(svc_raw);
-            if is_service_running(svc.0) {
-                running.push(name.clone());
-            }
-        }
-    }
-    running
+    enumerate_running_services(scm.0)
+        .into_iter()
+        .filter(|name| {
+            !is_hard_protected_service(name)
+                && patterns.iter().any(|p| service_matches_pattern(name, p))
+        })
+        .collect()
 }
 
 /// Idempotently restart all services recorded as `was_running` before isolation.
