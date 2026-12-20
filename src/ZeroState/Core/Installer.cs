@@ -21,8 +21,22 @@ namespace ZeroState.Core
         private const string ArpKey = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\ZeroState";
         private const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
         private const string RunValue = "ZeroState";
+        private const string PrefsKey = @"Software\ZeroState";
+        private const string ZeroResourceCloseValue = "ZeroResourceClose";
+        // Grants Interactive User (IU) strictly Start/Stop/Query (RP/WP) — NEVER ChangeConfig (DC) or Delete (SD) —
+        // so waking ZeroStateCore after a 0%-Resource Exit works smoothly without UAC!
+        private const string ServiceUserControlSddl =
+            "D:(A;;CCLCSWRPWPDTLOCRRC;;;SY)(A;;CCDCLCSWRPWPDTLOCRSDRCWDWO;;;BA)(A;;CCLCSWRPWPDTLOCRRC;;;IU)(A;;CCLCSWLOCRRC;;;SU)";
 
-        public static string Version => Assembly.GetExecutingAssembly().GetName().Version?.ToString(3) ?? "1.0.0";
+        [System.Runtime.InteropServices.DllImport("user32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
+        private static extern IntPtr FindWindowW(string? lpClassName, string? lpWindowName);
+
+        [System.Runtime.InteropServices.DllImport("user32.dll")]
+        private static extern bool PostMessageW(IntPtr hWnd, uint msg, IntPtr wParam, IntPtr lParam);
+
+        private const uint WmClose = 0x0010;
+
+        public static string Version => Assembly.GetExecutingAssembly().GetName().Version?.ToString(3) ?? "2.1.0";
         public static string StartMenuLink => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonPrograms), "ZeroState.lnk");
         public static string DesktopLink => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), "ZeroState.lnk");
 
@@ -56,6 +70,54 @@ namespace ZeroState.Core
                 }
             }
             catch (Exception ex) { Paths.WriteLog("SetAutoStart: " + ex.Message); }
+        }
+
+        public static bool IsZeroResourceCloseEnabled()
+        {
+            try
+            {
+                using var k = Registry.CurrentUser.OpenSubKey(PrefsKey);
+                var val = k?.GetValue(ZeroResourceCloseValue);
+                return val is int i && i == 1;
+            }
+            catch { return false; }
+        }
+
+        public static void SetZeroResourceClose(bool enabled)
+        {
+            try
+            {
+                using var k = Registry.CurrentUser.CreateSubKey(PrefsKey);
+                k.SetValue(ZeroResourceCloseValue, enabled ? 1 : 0, RegistryValueKind.DWord);
+            }
+            catch (Exception ex) { Paths.WriteLog("SetZeroResourceClose: " + ex.Message); }
+        }
+
+        /// <summary>
+        /// Cleanly signals the native Win32 Tray window to destroy itself (calling NIM_DELETE so no ghost icon lingers),
+        /// then waits briefly for the tray process to exit to 0.0 MB RAM.
+        /// </summary>
+        public static void StopTrayShieldGracefully()
+        {
+            try
+            {
+                IntPtr hwnd = FindWindowW("ZeroStateCoreTrayWindow", null);
+                if (hwnd != IntPtr.Zero)
+                {
+                    PostMessageW(hwnd, WmClose, IntPtr.Zero, IntPtr.Zero);
+                    System.Threading.Thread.Sleep(180);
+                }
+            }
+            catch { }
+        }
+
+        /// <summary>
+        /// Attempts to start the ZeroStateCore service without UAC (authorized via our IU RP/WP SDDL).
+        /// </summary>
+        public static bool TryStartServiceDirect()
+        {
+            var (code, _) = Elevation.RunHidden("sc.exe", $"start {ServiceName}", 8000);
+            return code == 0;
         }
 
         public static void StopRunningInstances()
@@ -149,9 +211,11 @@ namespace ZeroState.Core
             if (c1 != 0) return (false, "sc create failed: " + o1);
 
             Elevation.RunHidden("sc.exe",
-                $"description {ServiceName} \"ZeroState deterministic Windows resource isolator (ETW + 5-Stage Safety Engine + ACID Rollback).\"");
+                $"description {ServiceName} \"ZeroState v2.0 anti-cheat-safe Windows resource isolator (ETW + 7-Phase Deep Game Genome Analyzer + ACID Rollback).\"");
             Elevation.RunHidden("sc.exe",
                 $"failure {ServiceName} reset= 86400 actions= restart/1000/restart/2000/run/5000 command= \"\\\"{core}\\\" guard\"");
+            // Allow logged-in Interactive User to Start/Stop ZeroStateCore cleanly after True Zero-Resource Exit (no DC/SD rights).
+            Elevation.RunHidden("sc.exe", $"sdset {ServiceName} \"{ServiceUserControlSddl}\"", 6000);
 
             var (c2, _) = Elevation.RunHidden("sc.exe", $"start {ServiceName}", 12000);
             return c2 == 0
@@ -207,6 +271,7 @@ namespace ZeroState.Core
             k.SetValue("DisplayIcon", exe + ",0");
             k.SetValue("InstallLocation", dir);
             k.SetValue("UninstallString", $"\"{exe}\" --uninstall");
+            k.SetValue("QuietUninstallString", $"\"{exe}\" --uninstall-silent");
             k.SetValue("NoModify", 1, RegistryValueKind.DWord);
             k.SetValue("NoRepair", 1, RegistryValueKind.DWord);
             k.SetValue("EstimatedSize", (int)(bytes / 1024), RegistryValueKind.DWord);
@@ -239,6 +304,30 @@ namespace ZeroState.Core
                 });
             }
             catch { }
+        }
+
+        /// <summary>Unattended silent installation entry point for WinGet (`winget install AMOvx.ZeroState`).</summary>
+        public static int RunSilentInstall(string dir)
+        {
+            try
+            {
+                CopyAppAndAssets(dir);
+                CaptureBaseline(dir);
+                InstallAndStartService(dir);
+                InstallBootGuardTask(dir);
+                var exe = Path.Combine(dir, "ZeroState.exe");
+                var core = Path.Combine(dir, "ZeroStateCore.exe");
+                CreateShortcut(StartMenuLink, exe);
+                CreateShortcut(DesktopLink, exe);
+                RegisterAppsAndFeatures(dir);
+                SetAutoStart(true, core);
+                return 0;
+            }
+            catch (Exception ex)
+            {
+                Paths.WriteLog("silent install failed: " + ex);
+                return 1;
+            }
         }
 
         public static async Task UninstallAsync(bool keepProfiles)

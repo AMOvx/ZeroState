@@ -1,13 +1,18 @@
-//! Smart Memory Reclaim v2 (Update #4).
+//! Anti-Cheat-Safe Surgical Memory Hygiene Engine (v2.0).
 //!
-//! - `K32EmptyWorkingSet` flushes idle working-set pages of frozen apps.
-//! - `MemoryPurgeStandbyList` (Cmd 4) runs ONCE at `ARMING` before game asset load.
-//! - `MemoryPurgeLowPriorityStandbyList` (Cmd 5) runs ONLY if Free RAM drops below 5%
-//!   mid-session so hot game textures & shaders stay cached in standby RAM!
+//! HARD ANTI-CHEAT LAWS:
+//! - NEVER executes system-wide `MemoryEmptyWorkingSets` (cmd 2) — that would strip physical pages
+//!   from protected games (`cod.exe`) and anti-cheats, bypassing the Safety Engine!
+//! - NEVER executes `MemoryFlushModifiedList` (cmd 3) or `SystemCombinePhysicalMemoryInformation` (130).
+//! - Reclaims physical RAM strictly via:
+//!   1. Surgical per-process `K32EmptyWorkingSet` ONLY on verified `Freeze` background desktop bloat
+//!      processes (Chrome, Widgets, Office, Adobe, Intel/Razer bloat, etc.).
+//!   2. Gentle `MemoryPurgeLowPriorityStandbyList` (cmd 5) ONLY when NO kernel anti-cheat game is
+//!      active (preserves all active working sets and hot shaders/textures!).
 
 use std::ffi::c_void;
 use std::sync::OnceLock;
-use tracing::{debug, info, warn};
+use tracing::{debug, info};
 use windows::core::PCSTR;
 use windows::Win32::Foundation::HANDLE;
 use windows::Win32::System::LibraryLoader::{GetModuleHandleA, GetProcAddress};
@@ -16,13 +21,8 @@ use windows::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTAT
 
 /// `SystemMemoryListInformation = 80` in `ntdll!NtSetSystemInformation`.
 const SYSTEM_MEMORY_LIST_INFORMATION: u32 = 80;
-/// Empty working sets across all user/system processes cleanly (`cmd = 2`).
-const MEMORY_EMPTY_WORKING_SETS: u32 = 2;
-/// Flush modified page list to backing store (`cmd = 3`).
-const MEMORY_FLUSH_MODIFIED_LIST: u32 = 3;
-/// Full standby list purge (used at `ARMING` and on-demand `DeepCleanNow`, `cmd = 4`).
-const MEMORY_PURGE_STANDBY_LIST: u32 = 4;
-/// Low-priority standby purge (preserves hot game pages during mid-session low-RAM fallback, `cmd = 5`).
+/// Strictly low-priority standby cache purge ONLY (`cmd = 5`).
+/// Does NOT empty working sets of any running process and preserves hot standby pages.
 const MEMORY_PURGE_LOW_PRIORITY_STANDBY_LIST: u32 = 5;
 
 type NtSetSystemInformationFn = unsafe extern "system" fn(u32, *const c_void, u32) -> i32;
@@ -50,7 +50,16 @@ pub struct MemorySnapshotMb {
 }
 
 impl MemorySnapshotMb {
-    /// Returns true if available physical RAM is below the 5% emergency threshold.
+    /// Returns true if available physical RAM is below 10% OR below 1500 MB.
+    pub fn needs_mid_session_relief(&self) -> bool {
+        if self.total_physical_mb == 0 {
+            return false;
+        }
+        let pct_avail = (self.available_physical_mb * 100) / self.total_physical_mb;
+        pct_avail < 10 || self.available_physical_mb < 1500
+    }
+
+    /// Returns true if available physical RAM is below the 5% critical threshold.
     pub fn is_critically_low(&self) -> bool {
         self.total_physical_mb > 0
             && (self.available_physical_mb * 100) / self.total_physical_mb < 5
@@ -75,58 +84,36 @@ pub fn query_memory_snapshot() -> MemorySnapshotMb {
     }
 }
 
-/// Trim physical working set of a process handle (`PROCESS_SET_QUOTA | PROCESS_QUERY_LIMITED_INFORMATION`).
+/// Trim physical working set of ONE verified non-critical bloat process handle
+/// (`PROCESS_SET_QUOTA | PROCESS_QUERY_LIMITED_INFORMATION`).
 pub fn empty_working_set_handle(handle: HANDLE) -> bool {
-    // SAFETY: Caller passes a valid process handle opened with `PROCESS_SET_QUOTA`.
+    // SAFETY: Caller passes a valid process handle verified by Safety Engine + `(PID, CreationTime)`.
     unsafe { K32EmptyWorkingSet(handle) }.as_bool()
 }
 
-/// Execute the full 3-stage kernel memory reclaim (EmptyWorkingSets -> FlushModified -> PurgeStandby).
-/// Requires `SeProfileSingleProcessPrivilege` (enabled automatically under SYSTEM service / Admin).
-pub fn purge_all_safe_memory() -> bool {
-    let ws = invoke_memory_list_command(MEMORY_EMPTY_WORKING_SETS);
-    let mod_flush = invoke_memory_list_command(MEMORY_FLUSH_MODIFIED_LIST);
-    let standby = invoke_memory_list_command(MEMORY_PURGE_STANDBY_LIST);
-    if ws || standby {
-        info!(
-            working_sets = ws,
-            modified_flush = mod_flush,
-            standby_purge = standby,
-            "Executed 3-stage kernel memory reclaim"
-        );
-        true
+/// Safe, non-invasive low-priority standby cache hygiene (`cmd = 5` ONLY).
+/// - NEVER strips working sets of any running process (zero `cmd = 2`!).
+/// - NEVER merges physical memory pages across processes (zero class `130`!).
+/// - Caller MUST skip this entirely whenever `anticheat_hard_safe_active` is true!
+pub fn purge_low_priority_standby_only() -> bool {
+    let ok = invoke_memory_list_command(MEMORY_PURGE_LOW_PRIORITY_STANDBY_LIST);
+    if ok {
+        info!("Executed safe low-priority standby cache hygiene (cmd=5; active working sets untouched)");
     } else {
-        debug!("Kernel memory reclaim skipped (requires SeProfileSingleProcessPrivilege / Admin)");
-        false
+        debug!("Low-priority standby hygiene skipped (requires SeProfileSingleProcessPrivilege)");
     }
-}
-
-/// Purge the full Standby Memory List ONCE at `ARMING` time.
-/// Requires `SeProfileSingleProcessPrivilege` (enabled via `privileges::enable_daemon_privileges`).
-pub fn purge_standby_list_arm() -> bool {
-    purge_all_safe_memory()
-}
-
-/// Mid-session gentle purge: only clears low-priority standby pages if Free RAM drops below 5%,
-/// keeping hot game textures and shader caches intact.
-pub fn purge_low_priority_standby_if_needed() -> bool {
-    let snap = query_memory_snapshot();
-    if !snap.is_critically_low() {
-        return false;
-    }
-    warn!(
-        avail_mb = snap.available_physical_mb,
-        total_mb = snap.total_physical_mb,
-        "Free RAM below 5% threshold — executing low-priority standby purge"
-    );
-    invoke_memory_list_command(MEMORY_PURGE_LOW_PRIORITY_STANDBY_LIST)
+    ok
 }
 
 fn invoke_memory_list_command(command: u32) -> bool {
+    // Hard invariant guard: strictly permit ONLY cmd = 5 (MemoryPurgeLowPriorityStandbyList).
+    if command != MEMORY_PURGE_LOW_PRIORITY_STANDBY_LIST {
+        return false;
+    }
     let Some(func) = nt_set_system_information() else {
         return false;
     };
-    // SAFETY: `command` is a valid `SYSTEM_MEMORY_LIST_COMMAND` (`u32`) for class 80.
+    // SAFETY: `command` is validated `MemoryPurgeLowPriorityStandbyList` (5) for class 80.
     let status = unsafe {
         func(
             SYSTEM_MEMORY_LIST_INFORMATION,
@@ -135,4 +122,34 @@ fn invoke_memory_list_command(command: u32) -> bool {
         )
     };
     status == 0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mid_session_relief_threshold_handles_16gb_and_8gb_laptops() {
+        let low_16gb = MemorySnapshotMb {
+            total_physical_mb: 16384,
+            available_physical_mb: 1600,
+            memory_load_percent: 90,
+        };
+        assert!(low_16gb.needs_mid_session_relief());
+
+        let healthy_16gb = MemorySnapshotMb {
+            total_physical_mb: 16384,
+            available_physical_mb: 4096,
+            memory_load_percent: 75,
+        };
+        assert!(!healthy_16gb.needs_mid_session_relief());
+    }
+
+    #[test]
+    fn forbidden_global_memory_commands_are_hard_rejected() {
+        // cmd 2 = MemoryEmptyWorkingSets, cmd 3 = FlushModified, cmd 4 = Full Standby
+        assert!(!invoke_memory_list_command(2));
+        assert!(!invoke_memory_list_command(3));
+        assert!(!invoke_memory_list_command(4));
+    }
 }

@@ -1,12 +1,90 @@
-//! User workload profiles, manual `.exe` targeting, library folder watch rules,
-//! and smart launcher-stub child tracking (e.g., `PlayRDR2.exe` -> `RDR2.exe`).
+//! User workload profiles, Deep Game Genome Shield Manifests, manual `.exe` targeting,
+//! library folder watch rules, and smart launcher-stub child tracking.
 
 use crate::ipc::{IsolationTier, PowerGovernorMode, VramReclaimMode};
 use crate::{normalize_exe_name, normalize_windows_path};
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
 use std::fs;
 use std::path::Path;
+
+/// Detected anti-cheat architecture level for a game profile.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub enum AntiCheatRiskLevel {
+    /// Ring-0 kernel anti-cheat detected (Ricochet, Vanguard, EAC/EOS, BattlEye, EA Javelin, FACEIT, HoYoKProtect, ACE).
+    KernelAntiCheat,
+    /// User-mode anti-cheat / DRM heartbeat detected (VAC, Rockstar Social Club, Warden).
+    UserModeAntiCheat,
+    /// Offline single-player / local AI workload with no detected anti-cheat.
+    #[default]
+    NoneDetected,
+}
+
+/// Automatically enforced isolation safety posture derived from Deep Game Genome Analysis.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub enum SafetyPosture {
+    /// Non-overridable Hard Anti-Cheat Shield:
+    /// - Zero `OpenProcess` handles on game/anti-cheat/launcher/install-root processes
+    /// - Zero global memory purge (`NtSetSystemInformation`) during gameplay
+    /// - Zero WFP firewall filtering, zero timer manipulation, zero mid-session process termination
+    /// - Only safe background desktop bloat isolation + laptop thermal power governance
+    AntiCheatHardSafe,
+    /// Standard anti-cheat-safe isolation for offline/single-player/AI workloads (still zero `SeDebugPrivilege`,
+    /// zero global working-set strip, zero target `OpenProcess` handles, zero WFP blocking).
+    #[default]
+    StandardSafe,
+}
+
+/// Complete, persisted read-only blueprint produced by ZeroState's 7-Phase Deep Game Genome Analyzer.
+/// Every executable, driver, service, signer, and directory discovered here is IMMUTABLY SHIELDED.
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct GameShieldManifest {
+    /// Resolved top-level game installation directory (every process under this tree is Stage-1 Protected).
+    pub install_root: String,
+    /// Detected distribution storefront/ecosystem (Steam, Battle.net, Epic Games, Riot, Xbox, EA, Ubisoft, Standalone).
+    pub detected_store: String,
+    /// Detected engine and graphics APIs from PE import analysis (e.g. "IW Engine · DirectX 12").
+    pub detected_engine: String,
+    /// Detected anti-cheat architecture classification.
+    pub anticheat_risk: AntiCheatRiskLevel,
+    /// Automatically enforced safety posture (`AntiCheatHardSafe` for all kernel anti-cheat games).
+    pub safety_posture: SafetyPosture,
+    /// Human-readable list of detected anti-cheat engines, drivers, and attestation brokers.
+    #[serde(default)]
+    pub detected_anticheats: Vec<String>,
+    /// ALL discovered `.exe` basenames (lowercase) across the entire game install tree (no `.take(24)` cap!).
+    #[serde(default)]
+    pub shielded_executables: Vec<String>,
+    /// ALL discovered `.sys` kernel drivers and matched Windows kernel driver service names.
+    #[serde(default)]
+    pub shielded_drivers: Vec<String>,
+    /// ALL Windows SCM services linked to this game's install root or anti-cheat/store ecosystem.
+    #[serde(default)]
+    pub shielded_services: Vec<String>,
+    /// ALL verified Authenticode publishers discovered across the game tree.
+    #[serde(default)]
+    pub shielded_signers: Vec<String>,
+    /// Key detected SDK/DRM/graphics DLL indicators (e.g., `steam_api64.dll`, `d3d12.dll`, `EOSSDK`).
+    #[serde(default)]
+    pub shielded_dll_indicators: Vec<String>,
+    /// Auto-discovered launcher stubs (e.g., `bootstrapper.exe`, `start_protected_game.exe`).
+    #[serde(default)]
+    pub discovered_launcher_stubs: Vec<String>,
+    /// Step-by-step audit trail emitted by the 7-phase analyzer.
+    #[serde(default)]
+    pub analysis_steps: Vec<String>,
+    /// Total files inspected during recursive crawl.
+    pub files_scanned: usize,
+    /// Number of executables discovered in install tree.
+    pub executables_found: usize,
+    /// Number of kernel drivers discovered/linked.
+    pub drivers_found: usize,
+    /// Total analysis duration in milliseconds.
+    pub analysis_duration_ms: u64,
+    /// UNIX timestamp when this manifest was generated.
+    pub analyzed_at_unix: u64,
+}
 
 /// A single configured game or heavy-workload profile.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -17,7 +95,7 @@ pub struct GameProfile {
     pub exe_path: Option<String>,
     /// Basename executable to match (lowercase, e.g. `rdr2.exe`).
     pub exe_name: String,
-    /// Optional launcher stubs that spawn this game (e.g. `["playrdr2.exe", "launcher.exe"]`).
+    /// Optional launcher stubs that spawn this game (e.g. `["playrdr2.exe", "bootstrapper.exe"]`).
     #[serde(default)]
     pub launcher_stubs: Vec<String>,
     pub tier: IsolationTier,
@@ -32,12 +110,15 @@ pub struct GameProfile {
     /// Enable DWM visual effects suppression while isolated.
     #[serde(default = "default_true")]
     pub suppress_dwm_effects: bool,
-    /// Enable 0.5ms / 1.0ms timer resolution while isolated.
+    /// Enable 0.5ms / 1.0ms timer resolution while isolated (automatically disabled in AntiCheatHardSafe mode).
     #[serde(default = "default_true")]
     pub precision_timer: bool,
     /// Whether this profile is currently enabled for automatic ETW activation.
     #[serde(default = "default_true")]
     pub enabled: bool,
+    /// Deep Game Genome Analyzer shield manifest (auto-generated when a game is added or re-analyzed).
+    #[serde(default)]
+    pub shield: Option<GameShieldManifest>,
 }
 
 fn default_true() -> bool {
@@ -61,16 +142,37 @@ pub struct ProfileStore {
     pub schema_version: u32,
     #[serde(default)]
     pub global_keep_alive_apps: Vec<String>,
+    /// Hardware, thermal, undervolt, and fan-control tools that are NEVER frozen AND NEVER EcoQoS-throttled.
+    #[serde(default = "default_never_throttle_apps")]
+    pub never_throttle_apps: Vec<String>,
     #[serde(default)]
     pub profiles: Vec<GameProfile>,
     #[serde(default)]
     pub watched_folders: Vec<FolderWatchRule>,
 }
 
+fn default_never_throttle_apps() -> Vec<String> {
+    vec![
+        "throttlestop.exe".to_string(),
+        "msiafterburner.exe".to_string(),
+        "rtss.exe".to_string(),
+        "rtsshooksloader64.exe".to_string(),
+        "frameforge.exe".to_string(),
+        "bladeturbocontrol.exe".to_string(),
+        "razercontroller.exe".to_string(),
+        "fancontrol.exe".to_string(),
+        "ghelper.exe".to_string(),
+        "hwinfo64.exe".to_string(),
+        "hwinfo32.exe".to_string(),
+        "capframex.exe".to_string(),
+        "openrgb.exe".to_string(),
+    ]
+}
+
 impl Default for ProfileStore {
     fn default() -> Self {
         Self {
-            schema_version: 1,
+            schema_version: 2,
             global_keep_alive_apps: vec![
                 "discord.exe".to_string(),
                 "headroom.exe".to_string(),
@@ -78,9 +180,18 @@ impl Default for ProfileStore {
                 "airlock.exe".to_string(),
                 "airlockcore.exe".to_string(),
                 "velvetrope.exe".to_string(),
+                "throttlestop.exe".to_string(),
                 "rtss.exe".to_string(),
                 "msiafterburner.exe".to_string(),
+                "fancontrol.exe".to_string(),
+                "ghelper.exe".to_string(),
+                "bladeturbocontrol.exe".to_string(),
+                "razercontroller.exe".to_string(),
+                "hwinfo64.exe".to_string(),
+                "capframex.exe".to_string(),
+                "openrgb.exe".to_string(),
             ],
+            never_throttle_apps: default_never_throttle_apps(),
             profiles: Vec::new(),
             watched_folders: Vec::new(),
         }
@@ -135,6 +246,90 @@ impl ProfileStore {
         Ok(())
     }
 
+    /// Collect all normalized game installation roots across all tracked profiles (including `GameShieldManifest`s).
+    pub fn collect_all_shielded_roots(&self) -> Vec<String> {
+        let mut seen = HashSet::new();
+        let mut roots = Vec::new();
+        for p in &self.profiles {
+            if let Some(ref shield) = p.shield {
+                if !shield.install_root.is_empty() {
+                    let mut norm = normalize_windows_path(&shield.install_root);
+                    if !norm.ends_with('\\') {
+                        norm.push('\\');
+                    }
+                    if seen.insert(norm.clone()) {
+                        roots.push(norm);
+                    }
+                }
+            }
+            if let Some(ref exe_path) = p.exe_path {
+                if let Some(parent) = Path::new(exe_path).parent().and_then(|d| d.to_str()) {
+                    let mut norm = normalize_windows_path(parent);
+                    if !norm.ends_with('\\') {
+                        norm.push('\\');
+                    }
+                    if seen.insert(norm.clone()) {
+                        roots.push(norm);
+                    }
+                }
+            }
+        }
+        roots
+    }
+
+    /// Collect all shielded executable basenames (lowercase) across every tracked profile and `GameShieldManifest`.
+    pub fn collect_all_shielded_exes(&self) -> HashSet<String> {
+        let mut out = HashSet::new();
+        for p in &self.profiles {
+            out.insert(normalize_exe_name(&p.exe_name));
+            for stub in &p.launcher_stubs {
+                out.insert(normalize_exe_name(stub));
+            }
+            if let Some(ref shield) = p.shield {
+                for exe in &shield.shielded_executables {
+                    out.insert(normalize_exe_name(exe));
+                }
+                for stub in &shield.discovered_launcher_stubs {
+                    out.insert(normalize_exe_name(stub));
+                }
+            }
+        }
+        out
+    }
+
+    /// Collect all Windows SCM service names (lowercase) shielded by any tracked game's `GameShieldManifest`.
+    pub fn collect_all_shielded_services(&self) -> HashSet<String> {
+        let mut out = HashSet::new();
+        for p in &self.profiles {
+            if let Some(ref shield) = p.shield {
+                for svc in &shield.shielded_services {
+                    out.insert(svc.to_ascii_lowercase());
+                }
+                for drv in &shield.shielded_drivers {
+                    out.insert(drv.to_ascii_lowercase());
+                }
+            }
+        }
+        out
+    }
+
+    /// Collect all verified Authenticode publisher substrings discovered by `GameShieldManifest`s.
+    pub fn collect_all_shielded_signers(&self) -> Vec<String> {
+        let mut seen = HashSet::new();
+        let mut out = Vec::new();
+        for p in &self.profiles {
+            if let Some(ref shield) = p.shield {
+                for signer in &shield.shielded_signers {
+                    let low = signer.to_ascii_lowercase();
+                    if !low.is_empty() && seen.insert(low.clone()) {
+                        out.push(low);
+                    }
+                }
+            }
+        }
+        out
+    }
+
     /// Add or update a manually selected `.exe` file cleanly.
     pub fn add_manual_exe(
         &mut self,
@@ -148,10 +343,7 @@ impl ProfileStore {
         let id = format!("manual:{}", exe_name);
 
         if let Some(idx) = self.profiles.iter().position(|p| {
-            p.exe_path
-                .as_deref()
-                .map(normalize_windows_path)
-                .as_deref()
+            p.exe_path.as_deref().map(normalize_windows_path).as_deref()
                 == Some(normalized_full.as_str())
                 || p.exe_name.eq_ignore_ascii_case(&exe_name)
         }) {
@@ -176,6 +368,7 @@ impl ProfileStore {
             suppress_dwm_effects: true,
             precision_timer: true,
             enabled: true,
+            shield: None,
         });
         self.profiles.last_mut().expect("just pushed profile")
     }
@@ -185,7 +378,7 @@ impl ProfileStore {
     pub fn match_launched_process(
         &self,
         image_path: &str,
-        ignored_folder_exes: &std::collections::HashSet<String>,
+        ignored_folder_exes: &HashSet<String>,
     ) -> Option<TargetMatch> {
         let norm_path = normalize_windows_path(image_path);
         let exe_name = normalize_exe_name(image_path);
@@ -216,7 +409,7 @@ impl ProfileStore {
             }
         }
 
-        // 3. Library Folder Watch match (excluding installers & crash handlers)
+        // 3. Library Folder Watch match (excluding installers, crash handlers, anti-cheat bootstrappers)
         if !ignored_folder_exes.contains(&exe_name) {
             for folder in self.watched_folders.iter().filter(|f| f.enabled) {
                 let mut dir = normalize_windows_path(&folder.directory);
@@ -240,7 +433,6 @@ impl ProfileStore {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::collections::HashSet;
 
     #[test]
     fn manual_exe_and_folder_watch_matching() {
@@ -269,10 +461,7 @@ mod tests {
             Some(TargetMatch::DirectProfile(_))
         ));
         assert!(matches!(
-            store.match_launched_process(
-                r"D:\Games\Red Dead Redemption 2\PlayRDR2.exe",
-                &ignored
-            ),
+            store.match_launched_process(r"D:\Games\Red Dead Redemption 2\PlayRDR2.exe", &ignored),
             Some(TargetMatch::LauncherStub { .. })
         ));
         assert!(matches!(

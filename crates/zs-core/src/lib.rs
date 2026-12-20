@@ -6,6 +6,7 @@ pub mod os_env;
 pub mod privileges;
 pub mod proc_control;
 pub mod rollback;
+pub mod telemetry;
 pub mod vram_reclaim;
 pub mod wfp_firewall;
 pub mod wifi_control;

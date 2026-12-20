@@ -14,12 +14,12 @@ namespace ZeroState.Core
 {
     /// <summary>
     /// SDDL-authenticated Named Pipe IPC client speaking 4-byte little-endian framed JSON
-    /// to `ZeroStateCore.exe`, with seamless local CLI fallback when the Windows service is stopped.
+    /// to `ZeroStateCore.exe`, with clean stderr-isolated CLI fallback when the service is stopped.
     /// </summary>
     public sealed class ZeroStateClient
     {
         private const string PipeShortName = "ZeroState_IPC_v1";
-        private const int MaxPayloadBytes = 1024 * 1024;
+        private const int MaxPayloadBytes = 4 * 1024 * 1024;
 
         public bool IsDaemonConnected { get; private set; }
 
@@ -42,12 +42,30 @@ namespace ZeroState.Core
 
         public async Task<HardwareSummary?> GetHardwareSummaryAsync()
         {
-            var resp = await SendRawAsync(new { cmd = "GetHardwareSummary" }, 1200);
+            var resp = await SendRawAsync(new { cmd = "GetHardwareSummary" }, 1500);
             if (resp != null && resp.RootElement.TryGetProperty("data", out var data))
                 return JsonSerializer.Deserialize<HardwareSummary>(data.GetRawText());
 
             var cliJson = await RunCoreCliAsync("topology --json");
-            return string.IsNullOrWhiteSpace(cliJson) ? null : JsonSerializer.Deserialize<HardwareSummary>(cliJson);
+            return TryDeserialize<HardwareSummary>(cliJson);
+        }
+
+        public async Task<LiveHardwareTelemetry?> GetLiveTelemetryAsync()
+        {
+            var resp = await SendRawAsync(new { cmd = "GetLiveTelemetry" }, 1500);
+            if (resp != null && resp.RootElement.TryGetProperty("type", out var t) && t.GetString() == "LiveTelemetry"
+                && resp.RootElement.TryGetProperty("data", out var data))
+                return JsonSerializer.Deserialize<LiveHardwareTelemetry>(data.GetRawText());
+
+            var cliJson = await RunCoreCliAsync("telemetry --json");
+            return TryDeserialize<LiveHardwareTelemetry>(cliJson);
+        }
+
+        public async Task<string> ShutdownServiceAsync()
+        {
+            var resp = await SendRawAsync(new { cmd = "ShutdownService" }, 6000);
+            if (resp != null) return ExtractAckOrError(resp);
+            return "ZeroStateCore service already stopped.";
         }
 
         public async Task<DryRunReport?> RunDryScanAsync(string? targetHint, string tier)
@@ -56,7 +74,7 @@ namespace ZeroState.Core
             {
                 cmd = "DryRunScan",
                 payload = new { target_exe_hint = targetHint, tier }
-            }, 14000);
+            }, 20000);
 
             if (resp != null && resp.RootElement.TryGetProperty("data", out var data))
                 return JsonSerializer.Deserialize<DryRunReport>(data.GetRawText());
@@ -65,7 +83,7 @@ namespace ZeroState.Core
             if (!string.IsNullOrWhiteSpace(targetHint)) args += $" --target \"{targetHint}\"";
 
             var cliJson = await RunCoreCliAsync(args);
-            return string.IsNullOrWhiteSpace(cliJson) ? null : JsonSerializer.Deserialize<DryRunReport>(cliJson);
+            return TryDeserialize<DryRunReport>(cliJson);
         }
 
         public async Task<CleanReport?> DeepCleanNowAsync(bool stopServices = true, bool terminateBloat = true, bool purgeRam = true)
@@ -79,19 +97,19 @@ namespace ZeroState.Core
                     terminate_bloat = terminateBloat,
                     purge_ram = purgeRam
                 }
-            }, 30000);
+            }, 45000);
 
             if (resp != null && resp.RootElement.TryGetProperty("type", out var t) && t.GetString() == "CleanResult"
                 && resp.RootElement.TryGetProperty("data", out var data))
                 return JsonSerializer.Deserialize<CleanReport>(data.GetRawText());
 
             var cliJson = await RunCoreCliAsync("clean --json");
-            return string.IsNullOrWhiteSpace(cliJson) ? null : JsonSerializer.Deserialize<CleanReport>(cliJson);
+            return TryDeserialize<CleanReport>(cliJson);
         }
 
         public async Task<ProfileStore> GetProfilesAsync()
         {
-            var resp = await SendRawAsync(new { cmd = "GetProfiles" }, 1000);
+            var resp = await SendRawAsync(new { cmd = "GetProfiles" }, 1500);
             if (resp != null && resp.RootElement.TryGetProperty("data", out var data))
                 return JsonSerializer.Deserialize<ProfileStore>(data.GetRawText()) ?? new ProfileStore();
 
@@ -107,8 +125,32 @@ namespace ZeroState.Core
             return new ProfileStore();
         }
 
+        public async Task<GameShieldManifest?> AnalyzeGameAsync(string displayName, string exePath, bool saveToProfile = true, string tier = "Aggressive")
+        {
+            var resp = await SendRawAsync(new
+            {
+                cmd = "AnalyzeGame",
+                payload = new
+                {
+                    display_name = displayName,
+                    exe_path = exePath,
+                    save_to_profile = saveToProfile,
+                    tier
+                }
+            }, 120000);
+
+            if (resp != null && resp.RootElement.TryGetProperty("type", out var t) && t.GetString() == "GameAnalyzed"
+                && resp.RootElement.TryGetProperty("data", out var data))
+                return JsonSerializer.Deserialize<GameShieldManifest>(data.GetRawText());
+
+            var saveFlag = saveToProfile ? "--save" : "";
+            var cliJson = await RunCoreCliAsync($"analyze --exe \"{exePath}\" --name \"{displayName}\" {saveFlag} --tier {ToCliTier(tier)} --json");
+            return TryDeserialize<GameShieldManifest>(cliJson);
+        }
+
         public async Task<string> AddManualExeAsync(string displayName, string exePath, string tier, List<string> stubs)
         {
+            // Generous 120s timeout because AddManualExe runs the thorough 7-Phase Deep Game Genome Analyzer!
             var resp = await SendRawAsync(new
             {
                 cmd = "AddManualExe",
@@ -119,7 +161,7 @@ namespace ZeroState.Core
                     tier,
                     launcher_stubs = stubs
                 }
-            }, 1500);
+            }, 120000);
 
             if (resp != null) return ExtractAckOrError(resp);
 
@@ -128,7 +170,7 @@ namespace ZeroState.Core
                 sb.Append($" --stub \"{s.Trim()}\"");
 
             var output = await RunCoreCliAsync(sb.ToString());
-            return string.IsNullOrWhiteSpace(output) ? $"Saved profile '{displayName}'." : output.Trim();
+            return string.IsNullOrWhiteSpace(output) ? $"Analyzed & saved profile '{displayName}'." : output.Trim();
         }
 
         public async Task<string> AddWatchedFolderAsync(string directory, string tier)
@@ -137,7 +179,7 @@ namespace ZeroState.Core
             {
                 cmd = "AddWatchedFolder",
                 payload = new { directory, default_tier = tier }
-            }, 1500);
+            }, 2500);
             if (resp != null) return ExtractAckOrError(resp);
 
             var output = await RunCoreCliAsync($"add-folder --dir \"{directory}\" --tier {ToCliTier(tier)}");
@@ -146,7 +188,7 @@ namespace ZeroState.Core
 
         public async Task<string> SyncProfilesAsync(ProfileStore store)
         {
-            var resp = await SendRawAsync(new { cmd = "SyncProfiles", payload = store }, 1500);
+            var resp = await SendRawAsync(new { cmd = "SyncProfiles", payload = store }, 2500);
             if (resp != null) return ExtractAckOrError(resp);
 
             try
@@ -168,7 +210,7 @@ namespace ZeroState.Core
             {
                 cmd = "ForceArm",
                 payload = new { target_path = targetPath, tier }
-            }, 8000);
+            }, 12000);
             if (resp != null) return ExtractAckOrError(resp);
 
             var output = await RunCoreCliAsync($"arm --target \"{targetPath}\" --tier {ToCliTier(tier)}");
@@ -177,7 +219,7 @@ namespace ZeroState.Core
 
         public async Task<string> EmergencyRestoreAsync()
         {
-            var resp = await SendRawAsync(new { cmd = "EmergencyRestore" }, 5000);
+            var resp = await SendRawAsync(new { cmd = "EmergencyRestore" }, 8000);
             if (resp != null) return ExtractAckOrError(resp);
 
             var output = await RunCoreCliAsync("restore");
@@ -186,14 +228,41 @@ namespace ZeroState.Core
 
         public async Task<List<ConfigPresetInfo>> GetConfigPresetsAsync()
         {
-            var resp = await SendRawAsync(new { cmd = "GetConfigPresets" }, 1200);
-            if (resp != null && resp.RootElement.TryGetProperty("data", out var data))
-                return JsonSerializer.Deserialize<List<ConfigPresetInfo>>(data.GetRawText()) ?? new();
+            // Strictly single-player Rockstar XML configs ONLY (NEVER Call of Duty / anti-cheat files!)
+            var localPresets = DiscoverLocalUserConfigPresets();
 
+            var resp = await SendRawAsync(new { cmd = "GetConfigPresets" }, 1500);
+            if (resp != null && resp.RootElement.TryGetProperty("data", out var data))
+            {
+                var remote = JsonSerializer.Deserialize<List<ConfigPresetInfo>>(data.GetRawText()) ?? new();
+                remote.RemoveAll(r => r.GameId.Contains("cod", StringComparison.OrdinalIgnoreCase));
+                foreach (var lp in localPresets)
+                {
+                    var match = remote.FirstOrDefault(r => string.Equals(r.GameId, lp.GameId, StringComparison.OrdinalIgnoreCase));
+                    if (match == null)
+                    {
+                        remote.Add(lp);
+                    }
+                    else if (!match.ConfigFound && lp.ConfigFound)
+                    {
+                        match.ConfigFound = true;
+                        match.ConfigPath = lp.ConfigPath;
+                        match.BackupExists = match.BackupExists || lp.BackupExists;
+                    }
+                }
+                return remote;
+            }
+
+            return localPresets;
+        }
+
+        private static List<ConfigPresetInfo> DiscoverLocalUserConfigPresets()
+        {
             var userProfile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
             var backupDir = Path.Combine(Paths.ProgramDataDir, "config_backups");
             var rdr2Path = Path.Combine(userProfile, "Documents", "Rockstar Games", "Red Dead Redemption 2", "Settings", "system.xml");
             var gtavPath = Path.Combine(userProfile, "Documents", "Rockstar Games", "GTA V", "settings.xml");
+
             return new List<ConfigPresetInfo>
             {
                 new()
@@ -217,32 +286,42 @@ namespace ZeroState.Core
             };
         }
 
-        public async Task<string> ApplyConfigPresetAsync(string gameId, string preset)
+        public async Task<string> ApplyConfigPresetAsync(string gameId, string preset, string? configPath = null)
         {
+            if (gameId.Contains("cod", StringComparison.OrdinalIgnoreCase))
+                return "Blocked: ZeroState never touches Call of Duty files.";
+
             var resp = await SendRawAsync(new
             {
                 cmd = "ApplyConfigPreset",
-                payload = new { game_id = gameId, preset }
+                payload = new { game_id = gameId, preset, config_path = configPath }
             }, 3000);
             if (resp != null)
             {
                 if (resp.RootElement.TryGetProperty("data", out var d) && d.TryGetProperty("summary", out var s))
                     return s.GetString() ?? "Applied preset.";
-                return ExtractAckOrError(resp);
+                var msg = ExtractAckOrError(resp);
+                if (!msg.Contains("not found", StringComparison.OrdinalIgnoreCase))
+                    return msg;
             }
             var cliPreset = preset == "LowEndMaxFps" ? "low-end-max-fps" : "optimized-quality";
             var output = await RunCoreCliAsync($"optimize-config --game {gameId} --preset {cliPreset}");
             return string.IsNullOrWhiteSpace(output) ? "Applied config preset." : output.Trim();
         }
 
-        public async Task<string> RevertConfigPresetAsync(string gameId)
+        public async Task<string> RevertConfigPresetAsync(string gameId, string? configPath = null)
         {
             var resp = await SendRawAsync(new
             {
                 cmd = "RevertConfigPreset",
-                payload = new { game_id = gameId }
+                payload = new { game_id = gameId, config_path = configPath }
             }, 3000);
-            if (resp != null) return ExtractAckOrError(resp);
+            if (resp != null)
+            {
+                var msg = ExtractAckOrError(resp);
+                if (!msg.Contains("not found", StringComparison.OrdinalIgnoreCase))
+                    return msg;
+            }
 
             var output = await RunCoreCliAsync($"revert-config --game {gameId}");
             return string.IsNullOrWhiteSpace(output) ? "Reverted config cleanly." : output.Trim();
@@ -296,8 +375,7 @@ namespace ZeroState.Core
             try
             {
                 using var pipe = new NamedPipeClientStream(".", PipeShortName, PipeDirection.InOut, PipeOptions.Asynchronous);
-                // Local Named Pipe connects in <2ms if the service is alive; fail fast (120ms) when service is stopped.
-                using (var connectCts = new CancellationTokenSource(120))
+                using (var connectCts = new CancellationTokenSource(150))
                     await pipe.ConnectAsync(connectCts.Token);
 
                 using var ioCts = new CancellationTokenSource(ioTimeoutMs);
@@ -355,6 +433,21 @@ namespace ZeroState.Core
                 var stdout = await proc.StandardOutput.ReadToEndAsync();
                 await proc.WaitForExitAsync();
                 return stdout;
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
+        private static T? TryDeserialize<T>(string? raw) where T : class
+        {
+            if (string.IsNullOrWhiteSpace(raw)) return null;
+            try
+            {
+                var idx = raw.IndexOf('{');
+                if (idx < 0) return null;
+                return JsonSerializer.Deserialize<T>(raw[idx..]);
             }
             catch
             {

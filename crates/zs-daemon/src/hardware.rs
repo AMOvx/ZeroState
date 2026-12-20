@@ -105,9 +105,7 @@ fn enumerate_cpu_sets() -> Result<Vec<CpuSetEntry>> {
     let mut required_len: u32 = 0;
 
     // SAFETY: Querying required buffer length with null pointer and 0 buffer size is documented Win32 usage.
-    let _ = unsafe {
-        GetSystemCpuSetInformation(None, 0, &mut required_len, None, 0)
-    };
+    let _ = unsafe { GetSystemCpuSetInformation(None, 0, &mut required_len, None, 0) };
     if required_len == 0 {
         anyhow::bail!("GetSystemCpuSetInformation returned 0 bytes");
     }
@@ -186,7 +184,10 @@ fn compute_quarantine_pool(
     // Case 1: Intel Hybrid P/E (multiple distinct EfficiencyClass values; higher = faster P-core).
     if efficiency_classes.len() > 1 {
         let max_eff = *efficiency_classes.iter().max().unwrap_or(&0);
-        let p_count = entries.iter().filter(|e| e.efficiency_class == max_eff).count();
+        let p_count = entries
+            .iter()
+            .filter(|e| e.efficiency_class == max_eff)
+            .count();
         let e_entries: Vec<&CpuSetEntry> = entries
             .iter()
             .filter(|e| e.efficiency_class < max_eff)
@@ -211,7 +212,10 @@ fn compute_quarantine_pool(
     if l3_groups.len() > 1 {
         let last_l3 = *l3_groups.iter().max().unwrap_or(&0);
         let mut cores_on_last_ccd: BTreeMap<u8, Vec<u32>> = BTreeMap::new();
-        for entry in entries.iter().filter(|e| e.last_level_cache_index == last_l3) {
+        for entry in entries
+            .iter()
+            .filter(|e| e.last_level_cache_index == last_l3)
+        {
             cores_on_last_ccd
                 .entry(entry.core_index)
                 .or_default()
@@ -283,10 +287,34 @@ mod tests {
     #[test]
     fn hybrid_pe_selects_only_e_cores() {
         let entries = vec![
-            CpuSetEntry { id: 256, core_index: 0, last_level_cache_index: 0, efficiency_class: 1, logical_processor_index: 0 },
-            CpuSetEntry { id: 257, core_index: 0, last_level_cache_index: 0, efficiency_class: 1, logical_processor_index: 1 },
-            CpuSetEntry { id: 258, core_index: 1, last_level_cache_index: 0, efficiency_class: 0, logical_processor_index: 2 },
-            CpuSetEntry { id: 259, core_index: 2, last_level_cache_index: 0, efficiency_class: 0, logical_processor_index: 3 },
+            CpuSetEntry {
+                id: 256,
+                core_index: 0,
+                last_level_cache_index: 0,
+                efficiency_class: 1,
+                logical_processor_index: 0,
+            },
+            CpuSetEntry {
+                id: 257,
+                core_index: 0,
+                last_level_cache_index: 0,
+                efficiency_class: 1,
+                logical_processor_index: 1,
+            },
+            CpuSetEntry {
+                id: 258,
+                core_index: 1,
+                last_level_cache_index: 0,
+                efficiency_class: 0,
+                logical_processor_index: 2,
+            },
+            CpuSetEntry {
+                id: 259,
+                core_index: 2,
+                last_level_cache_index: 0,
+                efficiency_class: 0,
+                logical_processor_index: 3,
+            },
         ];
         let eff: BTreeSet<u8> = [0, 1].into_iter().collect();
         let l3: BTreeSet<u8> = [0].into_iter().collect();

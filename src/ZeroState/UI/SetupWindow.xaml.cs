@@ -308,11 +308,14 @@ namespace ZeroState.UI
             {
                 bool auto = FinAuto.IsChecked == true;
                 Installer.SetAutoStart(auto, coreExe);
-                if (auto) Installer.StartTrayShield(_dir);
+                // NOTE: Do NOT launch tray directly while elevated (High IL blocks UIPI WM_CLOSE from Medium-IL UI!).
+                // Instead, ZeroState.exe launches the native tray at normal Medium IL on startup if AutoStart is enabled.
                 if (FinGuide.IsChecked == true && File.Exists(guideHtml))
                     Installer.LaunchAsUser(guideHtml);
                 if (FinLaunch.IsChecked == true && File.Exists(uiExe))
                     Installer.LaunchAsUser(uiExe);
+                else if (auto && File.Exists(coreExe))
+                    Installer.LaunchAsUser(coreExe, "tray");
             }
             catch (Exception ex)
             {

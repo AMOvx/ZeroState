@@ -10,8 +10,8 @@ pub mod ruleset;
 /// Named pipe endpoint shared between `ZeroStateDaemon.exe`, `ZeroStateUI.exe`, and `ZeroStateTray.exe`.
 pub const PIPE_NAME: &str = r"\\.\pipe\ZeroState_IPC_v1";
 
-/// Maximum IPC message payload length (1 MiB) to guard against malformed frames.
-pub const MAX_IPC_PAYLOAD_BYTES: usize = 1024 * 1024;
+/// Maximum IPC message payload length (4 MiB) to accommodate full Dry-Run & Game Shield manifests cleanly.
+pub const MAX_IPC_PAYLOAD_BYTES: usize = 4 * 1024 * 1024;
 
 /// Default ProgramData directory for ZeroState persistent state.
 pub const PROGRAM_DATA_DIR: &str = r"C:\ProgramData\ZeroState";
@@ -28,10 +28,7 @@ pub const PROFILES_PATH: &str = r"C:\ProgramData\ZeroState\profiles.json";
 /// Normalize a Windows executable filename to lowercase basename for deterministic comparisons.
 pub fn normalize_exe_name(path_or_name: &str) -> String {
     let trimmed = path_or_name.trim().trim_matches('"');
-    let basename = trimmed
-        .rsplit(['\\', '/'])
-        .next()
-        .unwrap_or(trimmed);
+    let basename = trimmed.rsplit(['\\', '/']).next().unwrap_or(trimmed);
     basename.to_ascii_lowercase()
 }
 

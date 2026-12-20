@@ -12,8 +12,14 @@ namespace ZeroState.UI
     {
         protected double T;
         private readonly DateTime _t0 = DateTime.UtcNow;
+        private DateTime _lastFrameUtc = DateTime.MinValue;
         private bool _subscribed;
         private Window? _host;
+
+        /// <summary>Minimum interval between visual redraws (~24 FPS) so 144Hz/240Hz gaming panels stay under 1% CPU.</summary>
+        private static readonly TimeSpan FrameInterval = TimeSpan.FromMilliseconds(42);
+
+        protected virtual bool ShouldAnimate => true;
 
         protected AnimatedElement()
         {
@@ -21,12 +27,22 @@ namespace ZeroState.UI
             Loaded += (_, _) =>
             {
                 _host = Window.GetWindow(this);
-                if (_host != null) _host.StateChanged += Host_StateChanged;
+                if (_host != null)
+                {
+                    _host.StateChanged += Host_StateChanged;
+                    _host.Activated += Host_StateChanged;
+                    _host.Deactivated += Host_StateChanged;
+                }
                 UpdateSubscription();
             };
             Unloaded += (_, _) =>
             {
-                if (_host != null) _host.StateChanged -= Host_StateChanged;
+                if (_host != null)
+                {
+                    _host.StateChanged -= Host_StateChanged;
+                    _host.Activated -= Host_StateChanged;
+                    _host.Deactivated -= Host_StateChanged;
+                }
                 StopRendering();
             };
         }
@@ -35,7 +51,8 @@ namespace ZeroState.UI
 
         private void UpdateSubscription()
         {
-            bool active = IsVisible && (_host == null || _host.WindowState != WindowState.Minimized);
+            bool hostActive = _host == null || (_host.WindowState != WindowState.Minimized && _host.IsActive);
+            bool active = ShouldAnimate && IsVisible && hostActive;
             if (active && !_subscribed)
             {
                 CompositionTarget.Rendering += Tick;
@@ -58,7 +75,10 @@ namespace ZeroState.UI
 
         private void Tick(object? sender, EventArgs e)
         {
-            T = (DateTime.UtcNow - _t0).TotalSeconds;
+            var now = DateTime.UtcNow;
+            if (now - _lastFrameUtc < FrameInterval) return;
+            _lastFrameUtc = now;
+            T = (now - _t0).TotalSeconds;
             InvalidateVisual();
         }
 
@@ -99,6 +119,7 @@ namespace ZeroState.UI
 
         public bool Tile { get; set; } = true;
         public bool Pulse { get; set; } = true;
+        protected override bool ShouldAnimate => Pulse;
 
         /// <summary>0 = live incoming wave on left; 1 = fully collapsed to dead-flat ZeroState.</summary>
         public double ZeroProgress { get; set; }

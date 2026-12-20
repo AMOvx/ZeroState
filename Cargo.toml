@@ -7,7 +7,7 @@ members = [
 ]
 
 [workspace.package]
-version = "1.0.0"
+version = "2.1.0"
 edition = "2021"
 authors = ["AMO"]
 license = "GPL-3.0-or-later"
@@ -21,6 +21,7 @@ tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
 windows = { version = "0.58", features = [
     "Win32_Foundation",
+    "Win32_Graphics_Dxgi",
     "Win32_Graphics_Gdi",
     "Win32_Security",
     "Win32_Security_Authorization",

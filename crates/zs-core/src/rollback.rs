@@ -16,6 +16,7 @@ pub struct RollbackSummary {
     pub services_restarted: usize,
     pub wifi_interfaces_restored: usize,
     pub hibernated_apps_restored: usize,
+    pub power_settings_restored: usize,
     pub power_plan_restored: bool,
     pub explorer_verified: bool,
 }
@@ -30,7 +31,8 @@ pub fn execute_rollback(journal: &DirtyStateJournal, lock_path: &Path) -> Result
         summary.explorer_verified = os_env::ensure_explorer_running();
     }
 
-    // 2. Restore DWM window animations & release 0.5 ms precision timer
+    // 2. Restore Focus Assist, DWM window animations & release 0.5 ms precision timer
+    os_env::restore_focus_assist(&journal.focus_assist_state);
     os_env::restore_dwm_animations(&journal.dwm_state);
     if journal.timer_resolution_requested {
         let _ = os_env::set_precision_timer(false);
@@ -51,7 +53,10 @@ pub fn execute_rollback(journal: &DirtyStateJournal, lock_path: &Path) -> Result
     summary.hibernated_apps_restored =
         vram_reclaim::restore_hibernated_apps(&journal.hibernated_apps);
 
-    // 6. Restore original Windows Power Plan GUID
+    // 6. Restore exact original AC Power Plan setting indices BEFORE switching active scheme
+    //    so stock Windows Balanced / High Performance plans stay bit-for-bit unaltered!
+    summary.power_settings_restored =
+        os_env::restore_power_settings(&journal.power_setting_backups);
     if let Some(ref guid) = journal.original_power_plan_guid {
         summary.power_plan_restored = os_env::restore_power_plan(guid);
     }
@@ -67,6 +72,7 @@ pub fn execute_rollback(journal: &DirtyStateJournal, lock_path: &Path) -> Result
         services = summary.services_restarted,
         wifi = summary.wifi_interfaces_restored,
         hibernated = summary.hibernated_apps_restored,
+        power_settings = summary.power_settings_restored,
         power = summary.power_plan_restored,
         "ACID rollback completed cleanly"
     );

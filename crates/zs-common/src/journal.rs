@@ -21,6 +21,34 @@ pub struct ModifiedProcessRecord {
     pub eco_qos_applied: bool,
     pub cpu_set_quarantined: bool,
     pub low_io_priority_applied: bool,
+    #[serde(default)]
+    pub original_priority_class: Option<u32>,
+    #[serde(default)]
+    pub memory_priority_applied: bool,
+    #[serde(default)]
+    pub original_memory_priority: Option<u32>,
+}
+
+/// Transactional backup of an individual Windows Power Plan AC setting value so stock
+/// Built-in power plans (`Balanced` / `High Performance`) are restored bit-for-bit identically.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct PowerSettingBackup {
+    pub scheme_guid: String,
+    pub subgroup_guid: String,
+    pub setting_guid: String,
+    pub original_ac_value: u32,
+}
+
+/// Snapshot of Windows Focus Assist / Toast Notification state modified during isolation.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Default)]
+pub struct FocusAssistRestoreState {
+    pub modified: bool,
+    #[serde(default)]
+    pub prior_wnf_profile: Option<u32>,
+    #[serde(default)]
+    pub prior_toasts_enabled: Option<u32>,
+    #[serde(default)]
+    pub toasts_value_existed: bool,
 }
 
 /// Record of a Windows service paused during isolation.
@@ -54,10 +82,14 @@ pub struct DirtyStateJournal {
     pub target_exe: String,
     pub target_pid: u32,
     pub original_power_plan_guid: Option<String>,
+    #[serde(default)]
+    pub power_setting_backups: Vec<PowerSettingBackup>,
     pub explorer_terminated: bool,
     pub wifi_scan_suppressed_interfaces: Vec<String>,
     pub timer_resolution_requested: bool,
     pub dwm_state: DwmRestoreState,
+    #[serde(default)]
+    pub focus_assist_state: FocusAssistRestoreState,
     pub modified_processes: Vec<ModifiedProcessRecord>,
     pub paused_services: Vec<PausedServiceRecord>,
     pub hibernated_apps: Vec<HibernatedAppRecord>,
@@ -70,15 +102,17 @@ impl DirtyStateJournal {
             .map(|d| d.as_secs())
             .unwrap_or(0);
         Self {
-            schema_version: 1,
+            schema_version: 2,
             created_unix_secs,
             target_exe: target_exe.into(),
             target_pid,
             original_power_plan_guid: None,
+            power_setting_backups: Vec::new(),
             explorer_terminated: false,
             wifi_scan_suppressed_interfaces: Vec::new(),
             timer_resolution_requested: false,
             dwm_state: DwmRestoreState::default(),
+            focus_assist_state: FocusAssistRestoreState::default(),
             modified_processes: Vec::new(),
             paused_services: Vec::new(),
             hibernated_apps: Vec::new(),
@@ -88,8 +122,9 @@ impl DirtyStateJournal {
     /// Atomically write and `fsync` the journal via a sibling `.tmp` file before replacing the lockfile.
     pub fn write_atomic(&self, lock_path: &Path) -> Result<()> {
         if let Some(parent) = lock_path.parent() {
-            fs::create_dir_all(parent)
-                .with_context(|| format!("Failed to create journal directory {}", parent.display()))?;
+            fs::create_dir_all(parent).with_context(|| {
+                format!("Failed to create journal directory {}", parent.display())
+            })?;
         }
         let tmp_path = lock_path.with_extension("lock.tmp");
         let serialized = serde_json::to_vec_pretty(self)?;
@@ -99,8 +134,12 @@ impl DirtyStateJournal {
             file.write_all(&serialized)?;
             file.sync_all()?;
         }
-        fs::rename(&tmp_path, lock_path)
-            .with_context(|| format!("Failed to atomically commit journal {}", lock_path.display()))?;
+        fs::rename(&tmp_path, lock_path).with_context(|| {
+            format!(
+                "Failed to atomically commit journal {}",
+                lock_path.display()
+            )
+        })?;
         Ok(())
     }
 
@@ -175,6 +214,15 @@ mod tests {
             eco_qos_applied: false,
             cpu_set_quarantined: true,
             low_io_priority_applied: true,
+            original_priority_class: Some(0x20),
+            memory_priority_applied: true,
+            original_memory_priority: Some(5),
+        });
+        journal.power_setting_backups.push(PowerSettingBackup {
+            scheme_guid: "8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c".into(),
+            subgroup_guid: "2a737441-1930-4402-8d77-b2bebba308a3".into(),
+            setting_guid: "48e6b7a6-50f5-4782-a5d4-53bb8f07e226".into(),
+            original_ac_value: 1,
         });
         journal.write_atomic(&lock_path).expect("atomic write");
 

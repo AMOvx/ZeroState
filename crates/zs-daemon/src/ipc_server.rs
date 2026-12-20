@@ -38,7 +38,10 @@ const PIPE_SDDL: &str = "D:(A;;GA;;;SY)(A;;GA;;;BA)(A;;GRGW;;;IU)";
 /// Run the multi-client Named Pipe server loop until `stop_flag` becomes `true`.
 pub fn run_ipc_server(orchestrator: Arc<Orchestrator>, stop_flag: Arc<AtomicBool>) -> Result<()> {
     let pipe_wide = to_wide_nul(PIPE_NAME);
-    info!(pipe = PIPE_NAME, "Named Pipe IPC server listening (SDDL ACL enforced)");
+    info!(
+        pipe = PIPE_NAME,
+        "Named Pipe IPC server listening (SDDL ACL enforced)"
+    );
 
     while !stop_flag.load(Ordering::SeqCst) {
         let pipe_handle = create_secured_pipe_instance(&pipe_wide)?;
@@ -63,10 +66,11 @@ pub fn run_ipc_server(orchestrator: Arc<Orchestrator>, stop_flag: Arc<AtomicBool
         }
 
         let orch = Arc::clone(&orchestrator);
+        let stop = Arc::clone(&stop_flag);
         let raw_handle = pipe_handle.0 as usize;
         std::thread::spawn(move || {
             let handle = HANDLE(raw_handle as *mut core::ffi::c_void);
-            handle_client_connection(handle, orch);
+            handle_client_connection(handle, orch, stop);
         });
     }
 
@@ -123,21 +127,20 @@ fn create_secured_pipe_instance(pipe_wide: &[u16]) -> Result<HANDLE> {
     Ok(handle)
 }
 
-fn handle_client_connection(handle: HANDLE, orch: Arc<Orchestrator>) {
+fn handle_client_connection(handle: HANDLE, orch: Arc<Orchestrator>, stop_flag: Arc<AtomicBool>) {
     // Wrap the raw handle in `std::fs::File` for ergonomic framed Read/Write; it closes on drop.
     // SAFETY: `handle` is exclusively owned by this worker thread.
     let mut stream = unsafe { File::from_raw_handle(handle.0) };
 
-    loop {
-        let cmd: IpcCommand = match read_framed_message(&mut stream) {
-            Ok(c) => c,
-            Err(_) => break, // Client disconnected cleanly
-        };
-
+    while let Ok(cmd) = read_framed_message::<_, IpcCommand>(&mut stream) {
         debug!(?cmd, "IPC command received");
-        let response = dispatch_command(cmd, &orch);
+        let is_shutdown = matches!(cmd, IpcCommand::ShutdownService);
+        let response = dispatch_command(cmd, &orch, &stop_flag);
         if let Err(err) = write_framed_message(&mut stream, &response) {
             debug!(%err, "IPC client disconnected before receiving response");
+            break;
+        }
+        if is_shutdown {
             break;
         }
     }
@@ -149,7 +152,11 @@ fn handle_client_connection(handle: HANDLE, orch: Arc<Orchestrator>) {
     }
 }
 
-fn dispatch_command(cmd: IpcCommand, orch: &Orchestrator) -> IpcResponse {
+fn dispatch_command(
+    cmd: IpcCommand,
+    orch: &Orchestrator,
+    stop_flag: &Arc<AtomicBool>,
+) -> IpcResponse {
     match cmd {
         IpcCommand::GetStatus => {
             let (
@@ -174,6 +181,7 @@ fn dispatch_command(cmd: IpcCommand, orch: &Orchestrator) -> IpcResponse {
             }
         }
         IpcCommand::GetHardwareSummary => IpcResponse::Hardware(orch.get_hardware_summary()),
+        IpcCommand::GetLiveTelemetry => IpcResponse::LiveTelemetry(orch.get_live_telemetry()),
         IpcCommand::GetProfiles => IpcResponse::Profiles(orch.get_profiles()),
         IpcCommand::DryRunScan {
             target_exe_hint,
@@ -209,6 +217,17 @@ fn dispatch_command(cmd: IpcCommand, orch: &Orchestrator) -> IpcResponse {
             launcher_stubs,
         } => match orch.add_manual_exe(display_name, exe_path, tier, launcher_stubs) {
             Ok(message) => IpcResponse::Ack { message },
+            Err(e) => IpcResponse::Error {
+                message: e.to_string(),
+            },
+        },
+        IpcCommand::AnalyzeGame {
+            display_name,
+            exe_path,
+            save_to_profile,
+            tier,
+        } => match orch.analyze_game(display_name, exe_path, save_to_profile, tier) {
+            Ok(manifest) => IpcResponse::GameAnalyzed(manifest),
             Err(e) => IpcResponse::Error {
                 message: e.to_string(),
             },
@@ -267,20 +286,31 @@ fn dispatch_command(cmd: IpcCommand, orch: &Orchestrator) -> IpcResponse {
             },
         },
         IpcCommand::GetConfigPresets => IpcResponse::ConfigPresets(orch.get_config_presets()),
-        IpcCommand::ApplyConfigPreset { game_id, preset } => {
-            match orch.apply_config_preset(&game_id, preset) {
+        IpcCommand::ApplyConfigPreset {
+            game_id,
+            preset,
+            config_path,
+        } => {
+            let override_p = config_path.as_deref().map(std::path::Path::new);
+            match orch.apply_config_preset(&game_id, preset, override_p) {
                 Ok(res) => IpcResponse::ConfigApplied(res),
                 Err(e) => IpcResponse::Error {
                     message: e.to_string(),
                 },
             }
         }
-        IpcCommand::RevertConfigPreset { game_id } => match orch.revert_config_preset(&game_id) {
-            Ok(message) => IpcResponse::Ack { message },
-            Err(e) => IpcResponse::Error {
-                message: e.to_string(),
-            },
-        },
+        IpcCommand::RevertConfigPreset {
+            game_id,
+            config_path,
+        } => {
+            let override_p = config_path.as_deref().map(std::path::Path::new);
+            match orch.revert_config_preset(&game_id, override_p) {
+                Ok(message) => IpcResponse::Ack { message },
+                Err(e) => IpcResponse::Error {
+                    message: e.to_string(),
+                },
+            }
+        }
         IpcCommand::SetHighPerfGpu { exe_path } => {
             match zs_core::os_env::set_high_performance_gpu_preference(&exe_path) {
                 Ok(message) => IpcResponse::Ack { message },
@@ -305,6 +335,20 @@ fn dispatch_command(cmd: IpcCommand, orch: &Orchestrator) -> IpcResponse {
         },
         IpcCommand::GetLastSessionReport => {
             IpcResponse::SessionReport(orch.get_last_session_report())
+        }
+        IpcCommand::ShutdownService => {
+            info!("True Zero-Resource Exit requested via IPC — restoring Windows state & shutting down ZeroStateCore cleanly");
+            let restore_msg = orch.restore_session().unwrap_or_else(|e| e.to_string());
+            stop_flag.store(true, Ordering::SeqCst);
+            let _ = crate::etw_monitor::stop_named_session();
+            // Let the Ack frame flush back to the caller before nudging ConnectNamedPipe to break.
+            std::thread::spawn(|| {
+                std::thread::sleep(std::time::Duration::from_millis(80));
+                nudge_pipe_shutdown();
+            });
+            IpcResponse::Ack {
+                message: format!("ZeroStateCore stopped cleanly (0% resources). {restore_msg}"),
+            }
         }
     }
 }

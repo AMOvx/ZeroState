@@ -12,6 +12,8 @@ const EMBEDDED_COMMUNITY_CATALOG: &str = include_str!("../../../rulesets/communi
 pub struct ImmutableCoreRaw {
     pub schema_version: u32,
     pub protected_os_processes: Vec<String>,
+    #[serde(default)]
+    pub protected_hardware_tools: Vec<String>,
     pub protected_anticheat_processes: Vec<String>,
     pub protected_signer_substrings: Vec<String>,
     pub throttle_only_launchers: Vec<String>,
@@ -51,6 +53,7 @@ pub struct CommunityCatalogRaw {
 #[derive(Debug, Clone)]
 pub struct RulesetIndex {
     pub protected_os: HashSet<String>,
+    pub protected_hardware_tools: HashSet<String>,
     pub protected_anticheat: HashSet<String>,
     pub protected_signer_substrings: Vec<String>,
     pub throttle_only_launchers: HashSet<String>,
@@ -95,6 +98,7 @@ impl RulesetIndex {
 
         Self {
             protected_os: lower_set(immutable.protected_os_processes),
+            protected_hardware_tools: lower_set(immutable.protected_hardware_tools),
             protected_anticheat: lower_set(immutable.protected_anticheat_processes),
             protected_signer_substrings: immutable
                 .protected_signer_substrings
@@ -130,10 +134,20 @@ mod tests {
         assert!(rules.protected_os.contains("csrss.exe"));
         assert!(rules.protected_os.contains("dwm.exe"));
         assert!(rules.protected_os.contains("audiodg.exe"));
+        assert!(rules.protected_hardware_tools.contains("throttlestop.exe"));
+        assert!(rules
+            .protected_hardware_tools
+            .contains("msiafterburner.exe"));
+        assert!(rules.protected_hardware_tools.contains("rtss.exe"));
+        assert!(rules.protected_hardware_tools.contains("frameforge.exe"));
+        assert!(rules.protected_hardware_tools.contains("fancontrol.exe"));
+        assert!(rules.protected_hardware_tools.contains("ghelper.exe"));
         assert!(rules.protected_anticheat.contains("vgc.exe"));
         assert!(rules.protected_anticheat.contains("easyanticheat_eos.exe"));
         assert!(rules.throttle_only_launchers.contains("steam.exe"));
-        assert!(rules.throttle_only_launchers.contains("socialclubhelper.exe"));
+        assert!(rules
+            .throttle_only_launchers
+            .contains("socialclubhelper.exe"));
         assert!(rules.vram_heavy_apps.contains_key("chrome.exe"));
         assert!(rules.is_protected_signer("NVIDIA Corporation"));
     }

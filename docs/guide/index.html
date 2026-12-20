@@ -126,9 +126,9 @@ footer{padding:44px 0 64px;color:var(--muted);font-size:14px;border-top:1px soli
   <table>
     <thead><tr><th>Tier</th><th>What ZeroState does</th><th>Best for</th></tr></thead>
     <tbody>
-      <tr><td>Balanced</td><td>EcoQoS background throttling, CPU Core Quarantine, Standby RAM purge v2, hardware-aware Power Governor. No hard process freeze.</td><td>Alt-tabbing heavy multitaskers, streaming, or Discord + browser side-by-side.</td></tr>
-      <tr><td>Aggressive <span class="tag mint" style="margin:0 0 0 6px">RECOMMENDED</span></td><td>Everything in Balanced + freezes safe userspace bloat (browsers, updaters, RGB suites, cloud sync), pauses non-essential Windows services, dynamic WFP update shielding, Wi-Fi scan suppression, DWM effect trimming, and 0.5 ms precision timer.</td><td>Maximum 1% low stability &amp; FPS gains on laptops and mid-range PCs (RDR2, GTA V, Cyberpunk, CS2).</td></tr>
-      <tr><td>Total Blackout</td><td>Everything in Aggressive + deadlock-safe clean exit and automatic relaunch of <code>explorer.exe</code> to reclaim maximum VRAM/RAM on 8 GB systems.</td><td>Low-spec 8 GB RAM / 4 GB VRAM laptops pushing demanding AAA titles.</td></tr>
+      <tr><td>Balanced</td><td>EcoQoS background throttling, CPU Core Quarantine, surgical bloat RAM trim, and hardware-aware Power Governor. No hard process freeze.</td><td>Alt-tabbing heavy multitaskers, streaming, or Discord + browser side-by-side.</td></tr>
+      <tr><td>Aggressive <span class="tag mint" style="margin:0 0 0 6px">RECOMMENDED</span></td><td>Everything in Balanced + freezes safe desktop bloat (browsers, updaters, RGB suites, cloud sync), pauses non-essential bloat services, Wi-Fi scan suppression, and DWM effect trimming. Zero WFP blocking &amp; zero game handles.</td><td>Maximum 1% low stability &amp; RAM reclamation on laptops and mid-range PCs (Call of Duty, Valorant, RDR2, GTA V, CS2).</td></tr>
+      <tr><td>Total Blackout</td><td>Everything in Aggressive + deadlock-safe clean exit and automatic relaunch of <code>explorer.exe</code> (automatically disabled under Anti-Cheat Hard-Safe mode).</td><td>Low-spec 8 GB RAM / 4 GB VRAM laptops pushing demanding offline AAA titles.</td></tr>
     </tbody>
   </table>
 </div></section>
@@ -158,7 +158,7 @@ footer{padding:44px 0 64px;color:var(--muted);font-size:14px;border-top:1px soli
   <h2>5-Stage Safety Engine &amp; anti-cheat proof</h2>
   <p class="sub">ZeroState will never corrupt your laptop, your saves, your AMO tools, or trigger any anti-cheat. That guarantee is enforced in code.</p>
   <div class="grid">
-    <div class="card"><span class="tag mint">ANTI-CHEAT SAFE</span><h3>Zero Game Memory or Handle Writes</h3><p>ZeroState <b>never</b> injects DLLs, never opens game or anti-cheat processes with write/VM/debug permissions, never modifies game binaries, and never ships unsigned kernel drivers. Riot Vanguard, EAC, BattlEye, FACEIT, and Ricochet stay 100% untouched.</p></div>
+    <div class="card"><span class="tag mint">ANTI-CHEAT HARD-SAFE</span><h3>Zero Handles, Zero SeDebugPrivilege, Zero WFP</h3><p>ZeroState v2.0 opens <b>literally zero</b> <code>OpenProcess</code> handles on any tracked game or anti-cheat, never enables <code>SeDebugPrivilege</code>, never strips game working sets, never installs WFP firewall rules, and never touches Call of Duty files. Every added game is deep-analyzed by the 7-Phase Game Genome Analyzer to lock every <code>.exe</code>, <code>.sys</code> driver, and Windows service as immutably shielded.</p></div>
     <div class="card"><span class="tag azure">CRASH PROOF</span><h3>ACID Journal &amp; Boot Guard</h3><p>Before changing a single process or service, ZeroState writes an atomic <code>dirty_state.lock</code> to <code>C:\ProgramData\ZeroState\</code>. If your laptop loses power or crashes mid-game, <code>ZeroStateBootGuard</code> automatically restores your exact power plan, services, Wi-Fi, and Explorer on next boot.</p></div>
     <div class="card"><span class="tag">LINEAGE SHIELD</span><h3>Unconditional Core &amp; AMO Protection</h3><p>Kernel processes, PPL, Windows Audio/Bluetooth, thermal governors, display drivers, <b>Discord</b>, <b>Headroom</b>, <b>FrameForge</b> (and its entire WebView2 subtree), <b>AirLock</b>, <b>Velvet Rope</b>, <b>Steam</b>, and <b>ZeroState</b> are Stage-1 protected — even when running <b>Clean now</b>.</p></div>
   </div>
@@ -181,7 +181,7 @@ footer{padding:44px 0 64px;color:var(--muted);font-size:14px;border-top:1px soli
 
 <section id="faq"><div class="wrap">
   <h2>Frequently asked questions</h2>
-  <details><summary>How does "Clean now" drop 240+ processes toward ~100 without breaking anything?</summary><p>It runs three safe passes: (1) cleanly stops curated non-essential Windows, per-user, telemetry, RGB, and idle background services via SCM with full 1-click Restore; (2) terminates verified stateless bloat helpers (Widgets, Search WebView2, overlays, telemetry agents) while shielding child process trees of protected apps; and (3) runs a 3-stage kernel memory purge. Pair it with <b>Optimizer → Consolidate Windows Service Hosts</b> (one reboot) to collapse ~40+ split <code>svchost.exe</code> processes permanently below 100.</p></details>
+  <details><summary>How does "Clean now" drop 250+ processes toward ~100 without touching games or anti-cheats?</summary><p>It runs three strictly anti-cheat-safe passes: (1) cleanly pauses curated non-essential telemetry, RGB, updater, and idle DB services via SCM (never security, HVCI/VBS, time sync, or game-shielded services) with 1-click Restore; (2) trims &amp; removes verified desktop bloat helpers while leaving every game, anti-cheat, launcher (in Hard-Safe), and protected app untouched; and (3) pairs with <b>Optimizer → Consolidate Windows Service Hosts</b> (one reboot) to collapse 70+ split <code>svchost.exe</code> processes permanently.</p></details>
   <details><summary>Why does the ZeroState window close automatically when I start a game?</summary><p>By design. Any running GPU-accelerated UI steals RAM, VRAM, and DWM composition cycles. The instant ZeroStateCore detects your game via ETW, the UI terminates cleanly to <b>0.0 MB RAM / 0.0% CPU / 0.0% GPU</b>. Your game gets the entire machine.</p></details>
   <details><summary>Can ZeroState freeze Discord, Headroom, FrameForge, AirLock, Velvet Rope, or Steam?</summary><p>No. Discord, Headroom (plus Windows Audio &amp; Bluetooth services), FrameForge (plus PresentMon &amp; its WebView2 renderers), AirLock, Velvet Rope, and ZeroState are Stage-1 protected along with their entire child process trees. Steam and other game launchers stay in <b>ThrottleOnly</b> so DRM heartbeats never drop.</p></details>
   <details><summary>What if my laptop battery dies or crashes while Total Blackout is active?</summary><p>On your next boot, the Windows Task Scheduler boot task runs <code>ZeroStateCore.exe guard</code> as SYSTEM, detects <code>dirty_state.lock</code>, restores your original Windows power plan, services, Wi-Fi, and Explorer, and clears the lock automatically.</p></details>
@@ -189,7 +189,7 @@ footer{padding:44px 0 64px;color:var(--muted);font-size:14px;border-top:1px soli
 </div></section>
 
 <footer><div class="wrap">
-  ZeroState v1.0.0 · by AMO · Deterministic Windows Resource Isolation · Zero UI Overhead · Anti-Cheat Safe
+  ZeroState v2.0.0 · by AMO · 7-Phase Deep Game Genome Analyzer · Zero-Handle Anti-Cheat Hard-Safe · Zero UI Overhead
 </div></footer>
 
 <script>

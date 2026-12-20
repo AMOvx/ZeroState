@@ -1,10 +1,13 @@
-//! IPC protocol messages and 4-byte length-prefixed framing shared with `ZeroStateUI.exe` (C#).
+//! IPC protocol messages and 4-byte length-prefixed framing shared with `ZeroState.exe` (C#).
 
-use crate::{profiles::ProfileStore, MAX_IPC_PAYLOAD_BYTES};
+use crate::{
+    profiles::{GameShieldManifest, ProfileStore},
+    MAX_IPC_PAYLOAD_BYTES,
+};
 use serde::{Deserialize, Serialize};
 use std::io::{self, Read, Write};
 
-/// Finite State Machine state of `ZeroStateDaemon.exe`.
+/// Finite State Machine state of `ZeroStateCore.exe`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum DaemonState {
     Idle,
@@ -16,11 +19,11 @@ pub enum DaemonState {
 /// Isolation intensity level configured per game/workload profile.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum IsolationTier {
-    /// EcoQoS + RAM purge + CPU quarantine + Power plan. No hard process freeze.
+    /// EcoQoS + surgical bloat RAM trim + CPU quarantine + Power plan. No hard process freeze.
     Balanced,
-    /// Full freeze of non-essential userspace + Dynamic WFP + Service pause + Wi-Fi/DWM/Timer tuning.
+    /// Safe background bloat freeze + Service pause + Wi-Fi/DWM tuning (NEVER WFP blocking, NEVER touches games/anti-cheats).
     Aggressive,
-    /// Everything in Aggressive + deadlock-safe `explorer.exe` clean exit & relaunch.
+    /// Everything in Aggressive + deadlock-safe `explorer.exe` exit & relaunch (automatically downgraded under Anti-Cheat Hard-Safe).
     TotalBlackout,
 }
 
@@ -42,9 +45,9 @@ pub enum PowerGovernorMode {
 /// Strategy for reclaiming GPU VRAM from background apps before gameplay.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum VramReclaimMode {
-    /// Only pause animated wallpapers (Wallpaper Engine / Lively) and trim Steam WebHelper.
+    /// Only pause animated wallpapers (Wallpaper Engine / Lively).
     SafePauseOnly,
-    /// Also gracefully close & restore browsers/Electron apps with session preservation.
+    /// Also gracefully close & restore browsers with session preservation.
     SessionSafeHibernate,
     /// Disabled.
     Off,
@@ -72,18 +75,18 @@ pub enum CpuTopologyKind {
 /// Classification bucket assigned to every running process by the 5-stage Safety Engine.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ProcessBucket {
-    /// Kernel, PPL, OS core, anti-cheat, signed hardware drivers, ZeroState itself. Untouchable.
+    /// Kernel, PPL, OS core, anti-cheat, game install trees, launchers (in Anti-Cheat Hard-Safe),
+    /// signed hardware drivers, ZeroState itself. Strictly zero write/quota/suspend handles.
     Protected,
-    /// Active game/AI workload target. Never modified or opened with write permissions.
+    /// Active game/AI workload target. Strictly zero handles opened during gameplay.
     Target,
-    /// Game launchers (DRM heartbeats), active WASAPI audio/voice apps, or user Keep-Alive apps.
-    /// Receives EcoQoS + Quarantine + Low Disk I/O, never hard-suspended.
+    /// Non-anti-cheat game launchers or user Keep-Alive apps. EcoQoS + Core Quarantine only.
     ThrottleOnly,
-    /// Safe-to-freeze userspace apps (browsers, updaters, cloud sync, RGB bloat, office apps).
+    /// Safe-to-freeze background desktop bloat (browsers, updaters, cloud sync, RGB bloat, office apps).
     Freeze,
 }
 
-/// Audit record for a single process evaluated during `DryRunScan` or `ARMING`.
+/// Audit record for a single live process evaluated during `DryRunScan` or `ARMING`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ProcessAuditEntry {
     pub pid: u32,
@@ -99,6 +102,15 @@ pub struct ProcessAuditEntry {
     pub working_set_mb: u64,
 }
 
+/// Static immutable shield entry surfaced in the Protected tab even when a game is NOT currently running.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct StaticShieldEntry {
+    pub category: String,
+    pub name: String,
+    pub source_game: String,
+    pub detail: String,
+}
+
 /// Complete Dry-Run preview returned to UI / CLI without modifying any OS state.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DryRunReport {
@@ -110,6 +122,12 @@ pub struct DryRunReport {
     pub freeze_count: usize,
     pub estimated_reclaimable_ram_mb: u64,
     pub vram_heavy_candidates: Vec<String>,
+    #[serde(default)]
+    pub anticheat_hard_safe_active: bool,
+    #[serde(default)]
+    pub active_anticheats_detected: Vec<String>,
+    #[serde(default)]
+    pub static_shields: Vec<StaticShieldEntry>,
     pub entries: Vec<ProcessAuditEntry>,
 }
 
@@ -130,7 +148,7 @@ pub struct HardwareSummary {
     pub explanation: String,
 }
 
-/// Post-session anti-cheat-safe telemetry & bottleneck diagnosis report (Update #10).
+/// Post-session anti-cheat-safe telemetry & bottleneck diagnosis report.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SessionReport {
     pub target_name: String,
@@ -140,12 +158,34 @@ pub struct SessionReport {
     pub ram_available_before_mb: u64,
     pub ram_available_after_arm_mb: u64,
     pub ram_reclaimed_mb: u64,
+    #[serde(default)]
+    pub vram_reclaimed_mb: u64,
+    #[serde(default)]
+    pub mid_session_standby_purges: u32,
+    #[serde(default)]
+    pub hard_page_faults_per_sec_avg: f64,
+    #[serde(default)]
+    pub background_cpu_percent_before: f64,
+    #[serde(default)]
+    pub background_cpu_percent_during: f64,
+    #[serde(default)]
+    pub actual_timer_resolution_ms: f64,
+    #[serde(default)]
+    pub thermal_guard_triggered: bool,
+    #[serde(default)]
+    pub peak_cpu_temp_c: Option<f32>,
+    #[serde(default)]
+    pub peak_gpu_temp_c: Option<f32>,
+    #[serde(default)]
+    pub bottleneck_verdict: String,
     pub frozen_process_count: usize,
     pub throttled_process_count: usize,
     pub paused_service_count: usize,
     pub wfp_active: bool,
     pub wifi_scan_suppressed: bool,
     pub precision_timer_active: bool,
+    #[serde(default)]
+    pub anticheat_hard_safe_active: bool,
     pub vram_actions_taken: Vec<String>,
     pub bottleneck_advice: Vec<String>,
 }
@@ -162,6 +202,36 @@ pub struct CleanReport {
     pub ram_available_after_mb: u64,
     pub ram_total_mb: u64,
     pub duration_ms: u64,
+    #[serde(default)]
+    pub anticheat_hard_safe_active: bool,
+    #[serde(default)]
+    pub notes: Vec<String>,
+}
+
+/// Live read-only hardware sensor snapshot (collected strictly ON-DEMAND while UI is open;
+/// NEVER polled in the background when idle or during gameplay — 0% idle resource guarantee).
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct LiveHardwareTelemetry {
+    pub cpu_usage_percent: f64,
+    pub cpu_temp_c: Option<f32>,
+    pub ram_used_mb: u64,
+    pub ram_total_mb: u64,
+    pub ram_available_mb: u64,
+    pub ram_load_percent: u32,
+    pub live_process_count: usize,
+    pub gpu_name: Option<String>,
+    pub gpu_usage_percent: Option<u32>,
+    pub gpu_mem_ctrl_percent: Option<u32>,
+    pub gpu_power_watts: Option<f32>,
+    pub gpu_power_limit_watts: Option<f32>,
+    pub gpu_temp_c: Option<f32>,
+    pub gpu_clock_mhz: Option<u32>,
+    pub gpu_mem_clock_mhz: Option<u32>,
+    pub vram_used_mb: Option<u64>,
+    pub vram_total_mb: Option<u64>,
+    pub on_ac_power: bool,
+    pub battery_percent: Option<u8>,
+    pub sensor_source: String,
 }
 
 /// Commands sent from `ZeroState.exe` or `ZeroStateCore.exe tray` to `ZeroStateCore.exe --service`.
@@ -170,12 +240,14 @@ pub struct CleanReport {
 pub enum IpcCommand {
     GetStatus,
     GetHardwareSummary,
+    /// On-demand live CPU/RAM/GPU/VRAM/Power telemetry snapshot (ONLY queried while UI is visible).
+    GetLiveTelemetry,
     GetProfiles,
     DryRunScan {
         target_exe_hint: Option<String>,
         tier: IsolationTier,
     },
-    /// On-demand desktop/background process & memory clean (stops non-essential services, terminates stateless bloat, trims RAM).
+    /// On-demand desktop/background process & memory clean (strictly skips games, anti-cheats & critical OS).
     DeepCleanNow {
         #[serde(default = "default_clean_true")]
         stop_services: bool,
@@ -190,6 +262,15 @@ pub enum IpcCommand {
         exe_path: String,
         tier: IsolationTier,
         launcher_stubs: Vec<String>,
+    },
+    /// Run the 7-Phase Deep Game Genome Analyzer on an executable & optionally save its `GameShieldManifest`.
+    AnalyzeGame {
+        display_name: String,
+        exe_path: String,
+        #[serde(default = "default_clean_true")]
+        save_to_profile: bool,
+        #[serde(default = "default_aggressive")]
+        tier: IsolationTier,
     },
     AddWatchedFolder {
         directory: String,
@@ -209,9 +290,13 @@ pub enum IpcCommand {
     ApplyConfigPreset {
         game_id: String,
         preset: crate::config_optimizer::ConfigPresetKind,
+        #[serde(default)]
+        config_path: Option<String>,
     },
     RevertConfigPreset {
         game_id: String,
+        #[serde(default)]
+        config_path: Option<String>,
     },
     SetHighPerfGpu {
         exe_path: String,
@@ -221,10 +306,16 @@ pub enum IpcCommand {
     },
     DisableGameDvr,
     GetLastSessionReport,
+    /// True Zero-Resource Exit: restores any active session, stops ETW, and exits the Windows Service cleanly (0 MB / 0% CPU).
+    ShutdownService,
 }
 
 fn default_clean_true() -> bool {
     true
+}
+
+fn default_aggressive() -> IsolationTier {
+    IsolationTier::Aggressive
 }
 
 /// Responses / push events sent from `ZeroStateCore.exe` to clients.
@@ -254,9 +345,11 @@ pub enum IpcResponse {
         target: Option<String>,
     },
     Hardware(HardwareSummary),
+    LiveTelemetry(LiveHardwareTelemetry),
     Profiles(ProfileStore),
     DryRun(DryRunReport),
     CleanResult(CleanReport),
+    GameAnalyzed(GameShieldManifest),
     ConfigPresets(Vec<crate::config_optimizer::ConfigPresetInfo>),
     ConfigApplied(crate::config_optimizer::ConfigApplyResult),
     SessionReport(Option<SessionReport>),
@@ -264,12 +357,16 @@ pub enum IpcResponse {
 
 /// Encode a JSON message with a 4-byte little-endian `u32` length prefix.
 pub fn write_framed_message<W: Write, T: Serialize>(writer: &mut W, msg: &T) -> io::Result<()> {
-    let payload = serde_json::to_vec(msg)
-        .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
+    let payload =
+        serde_json::to_vec(msg).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
     if payload.len() > MAX_IPC_PAYLOAD_BYTES {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
-            format!("IPC payload {} exceeds cap {}", payload.len(), MAX_IPC_PAYLOAD_BYTES),
+            format!(
+                "IPC payload {} exceeds cap {}",
+                payload.len(),
+                MAX_IPC_PAYLOAD_BYTES
+            ),
         ));
     }
     let len_bytes = (payload.len() as u32).to_le_bytes();
@@ -301,8 +398,10 @@ mod tests {
 
     #[test]
     fn framed_ipc_roundtrip() {
-        let cmd = IpcCommand::ForceArm {
-            target_path: r"C:\Games\RDR2\RDR2.exe".to_string(),
+        let cmd = IpcCommand::AnalyzeGame {
+            display_name: "Call of Duty".to_string(),
+            exe_path: r"C:\Games\COD\cod.exe".to_string(),
+            save_to_profile: true,
             tier: IsolationTier::Aggressive,
         };
         let mut buf = Vec::new();
@@ -310,12 +409,66 @@ mod tests {
 
         let mut cursor = Cursor::new(buf);
         let decoded: IpcCommand = read_framed_message(&mut cursor).expect("decode");
+        assert_eq!(
+            match decoded {
+                IpcCommand::AnalyzeGame {
+                    display_name,
+                    exe_path,
+                    save_to_profile,
+                    tier,
+                } => (display_name, exe_path, save_to_profile, tier),
+                other => panic!("unexpected variant: {other:?}"),
+            },
+            (
+                "Call of Duty".to_string(),
+                r"C:\Games\COD\cod.exe".to_string(),
+                true,
+                IsolationTier::Aggressive
+            )
+        );
+    }
+
+    #[test]
+    fn telemetry_and_shutdown_ipc_roundtrip() {
+        for cmd in [IpcCommand::GetLiveTelemetry, IpcCommand::ShutdownService] {
+            let mut buf = Vec::new();
+            write_framed_message(&mut buf, &cmd).expect("encode");
+            let mut cursor = Cursor::new(buf);
+            let decoded: IpcCommand = read_framed_message(&mut cursor).expect("decode");
+            assert_eq!(
+                serde_json::to_string(&cmd).unwrap(),
+                serde_json::to_string(&decoded).unwrap()
+            );
+        }
+
+        let tel = IpcResponse::LiveTelemetry(LiveHardwareTelemetry {
+            cpu_usage_percent: 18.5,
+            ram_used_mb: 7200,
+            ram_total_mb: 16384,
+            ram_available_mb: 9184,
+            ram_load_percent: 44,
+            live_process_count: 185,
+            gpu_name: Some("NVIDIA GeForce RTX 2070 with Max-Q Design".into()),
+            gpu_usage_percent: Some(24),
+            gpu_power_watts: Some(28.4),
+            gpu_power_limit_watts: Some(90.0),
+            gpu_temp_c: Some(52.0),
+            vram_used_mb: Some(1200),
+            vram_total_mb: Some(8192),
+            on_ac_power: true,
+            sensor_source: "NVML + Win32".into(),
+            ..Default::default()
+        });
+        let mut buf = Vec::new();
+        write_framed_message(&mut buf, &tel).expect("encode tel");
+        let mut cursor = Cursor::new(buf);
+        let decoded: IpcResponse = read_framed_message(&mut cursor).expect("decode tel");
         match decoded {
-            IpcCommand::ForceArm { target_path, tier } => {
-                assert_eq!(target_path, r"C:\Games\RDR2\RDR2.exe");
-                assert_eq!(tier, IsolationTier::Aggressive);
+            IpcResponse::LiveTelemetry(t) => {
+                assert_eq!(t.gpu_power_watts, Some(28.4));
+                assert_eq!(t.vram_total_mb, Some(8192));
             }
-            other => panic!("unexpected variant: {other:?}"),
+            other => panic!("unexpected response: {other:?}"),
         }
     }
 }

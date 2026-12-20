@@ -1,12 +1,13 @@
-//! `ZeroStateCore.exe` — Unified Native Rust Engine for ZeroState.
+//! `ZeroStateCore.exe` v2.0 — Unified Native Rust Engine for ZeroState.
 //!
-//! Consolidates the Windows Service Daemon (`--service`), Boot/Crash ACID Guard (`guard`),
-//! Zero-Overhead Win32 Tray & Global Hotkey Shield (`tray`), Interactive Server (`serve`),
-//! and Diagnostics/Optimizer CLI into ONE lean (~1.3 MB) native Windows executable.
+//! Consolidates the Windows Service Daemon (`--service`), 7-Phase Deep Game Genome Analyzer (`analyze`),
+//! Boot/Crash ACID Guard (`guard`), Zero-Overhead Win32 Tray & Global Hotkey Shield (`tray`),
+//! Interactive Server (`serve`), and Diagnostics CLI into ONE lean native Windows executable.
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod etw_monitor;
+mod game_analyzer;
 mod guard;
 mod hardware;
 mod ipc_server;
@@ -33,7 +34,7 @@ use zs_common::PROFILES_PATH;
 #[command(
     name = "ZeroStateCore",
     version,
-    about = "ZeroState Unified Native Isolation Service, Boot Guard, Tray Shield & CLI"
+    about = "ZeroState v2.0 Unified Native Anti-Cheat-Safe Isolation Service, Deep Game Analyzer, Guard & CLI"
 )]
 struct Cli {
     /// Run as a native Windows Service under SCM (`NT AUTHORITY\SYSTEM`).
@@ -102,7 +103,14 @@ enum Commands {
         #[arg(long)]
         json: bool,
     },
-    /// Run a 100% read-only 5-stage Safety Engine audit across all running processes.
+    /// Read one on-demand live hardware telemetry snapshot (CPU %, RAM, GPU model/usage/Watts/temp/clocks, VRAM).
+    Telemetry {
+        #[arg(long)]
+        json: bool,
+    },
+    /// Send a clean True Zero-Resource Shutdown command to the running `ZeroStateCore` service.
+    StopService,
+    /// Run a 100% read-only Zero-Handle 5-stage Safety Engine audit across all running processes.
     DryRun {
         #[arg(long)]
         target: Option<String>,
@@ -113,7 +121,20 @@ enum Commands {
         #[arg(long)]
         verbose: bool,
     },
-    /// Manually register a game `.exe` (with optional launcher stubs like `PlayRDR2.exe`).
+    /// Run the 7-Phase Deep Game Genome Analyzer (read-only) on a game executable.
+    Analyze {
+        #[arg(long)]
+        exe: String,
+        #[arg(long)]
+        name: Option<String>,
+        #[arg(long)]
+        save: bool,
+        #[arg(long, value_enum, default_value_t = CliTier::Aggressive)]
+        tier: CliTier,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Manually register a game `.exe` (automatically runs 7-Phase Deep Game Genome Analyzer).
     AddGame {
         #[arg(long)]
         name: String,
@@ -135,14 +156,14 @@ enum Commands {
         #[arg(long)]
         profiles_path: Option<PathBuf>,
     },
-    /// Apply a non-invasive XML config optimization preset (`rdr2` or `gtav`) with atomic backup.
+    /// Apply a non-invasive single-player XML config preset (`rdr2` or `gtav` ONLY; never CoD).
     OptimizeConfig {
         #[arg(long)]
         game: String,
         #[arg(long, value_enum, default_value_t = CliPreset::OptimizedQuality)]
         preset: CliPreset,
     },
-    /// Revert a previously optimized game XML config back to the exact original backup.
+    /// Revert a previously optimized single-player XML config back to the exact original backup.
     RevertConfig {
         #[arg(long)]
         game: String,
@@ -154,7 +175,7 @@ enum Commands {
         #[arg(long, value_enum, default_value_t = CliTier::Balanced)]
         tier: CliTier,
     },
-    /// Execute on-demand Deep Process & Memory Clean (stops non-essential services, trims bloat & RAM).
+    /// Execute on-demand Deep Process & Memory Clean (strictly protects games, anti-cheats & OS).
     Clean {
         #[arg(long)]
         json: bool,
@@ -173,13 +194,15 @@ enum Commands {
 fn attach_parent_console_if_cli() {
     let mut args = std::env::args().skip(1);
     let first = args.next();
-    let is_silent = matches!(first.as_deref(), Some("--service") | Some("tray") | Some("guard"));
+    let is_silent = matches!(
+        first.as_deref(),
+        Some("--service") | Some("tray") | Some("guard")
+    );
     if !is_silent {
         let has_stdout = unsafe { GetStdHandle(STD_OUTPUT_HANDLE) }
             .map(|h| !h.is_invalid() && !h.0.is_null())
             .unwrap_or(false);
         if !has_stdout {
-            // SAFETY: Only attach to parent console when stdout was not already redirected by a caller pipe.
             let _ = unsafe { AttachConsole(ATTACH_PARENT_PROCESS) };
         }
     }
@@ -188,7 +211,10 @@ fn attach_parent_console_if_cli() {
 fn main() -> Result<()> {
     attach_parent_console_if_cli();
 
+    // Always write tracing logs strictly to STDERR with ANSI disabled so `--json` STDOUT is 100% pure JSON!
     tracing_subscriber::fmt()
+        .with_writer(std::io::stderr)
+        .with_ansi(false)
         .with_env_filter(
             EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info")),
         )
@@ -215,12 +241,28 @@ fn main() -> Result<()> {
             Ok(())
         }
         Some(Commands::Topology { json }) => cmd_topology(json),
+        Some(Commands::Telemetry { json }) => cmd_telemetry(json),
+        Some(Commands::StopService) => {
+            match tray::send_ipc_command(&zs_common::ipc::IpcCommand::ShutdownService) {
+                Ok(zs_common::ipc::IpcResponse::Ack { message }) => println!("{message}"),
+                Ok(other) => println!("{other:?}"),
+                Err(e) => println!("ZeroStateCore service is already stopped ({e})."),
+            }
+            Ok(())
+        }
         Some(Commands::DryRun {
             target,
             tier,
             json,
             verbose,
         }) => cmd_dry_run(target.as_deref(), tier.into(), json, verbose),
+        Some(Commands::Analyze {
+            exe,
+            name,
+            save,
+            tier,
+            json,
+        }) => cmd_analyze(exe, name, save, tier.into(), json),
         Some(Commands::AddGame {
             name,
             exe,
@@ -245,13 +287,13 @@ fn main() -> Result<()> {
         }
         Some(Commands::OptimizeConfig { game, preset }) => {
             let orch = orchestrator::Orchestrator::new(None)?;
-            let res = orch.apply_config_preset(&game, preset.into())?;
+            let res = orch.apply_config_preset(&game, preset.into(), None)?;
             println!("{}", res.summary);
             Ok(())
         }
         Some(Commands::RevertConfig { game }) => {
             let orch = orchestrator::Orchestrator::new(None)?;
-            let msg = orch.revert_config_preset(&game)?;
+            let msg = orch.revert_config_preset(&game, None)?;
             println!("{msg}");
             Ok(())
         }
@@ -269,7 +311,7 @@ fn main() -> Result<()> {
                 println!("{}", serde_json::to_string_pretty(&rep)?);
             } else {
                 println!(
-                    "ZeroState Deep Clean: {} -> {} processes (-{}), stopped {} services, removed {} bloat helpers, trimmed {} apps, reclaimed +{} MB RAM ({} ms)",
+                    "ZeroState Deep Clean: {} -> {} processes (-{}), stopped {} services, removed {} bloat helpers, trimmed {} apps, reclaimed +{} MB RAM (Hard-Safe: {}, {} ms)",
                     rep.processes_before,
                     rep.processes_after,
                     rep.processes_before.saturating_sub(rep.processes_after),
@@ -277,6 +319,7 @@ fn main() -> Result<()> {
                     rep.bloat_terminated,
                     rep.apps_trimmed,
                     rep.ram_reclaimed_mb,
+                    rep.anticheat_hard_safe_active,
                     rep.duration_ms
                 );
             }
@@ -307,6 +350,155 @@ fn main() -> Result<()> {
     }
 }
 
+fn cmd_analyze(
+    exe: String,
+    name: Option<String>,
+    save: bool,
+    tier: IsolationTier,
+    json: bool,
+) -> Result<()> {
+    let display = name.unwrap_or_else(|| {
+        let base = zs_common::normalize_exe_name(&exe);
+        base.strip_suffix(".exe").unwrap_or(&base).to_string()
+    });
+    let orch = orchestrator::Orchestrator::new(None)?;
+    let manifest = orch.analyze_game(display, exe, save, tier)?;
+
+    if json {
+        println!("{}", serde_json::to_string_pretty(&manifest)?);
+        return Ok(());
+    }
+
+    println!("=== ZeroState v2.0 7-Phase Deep Game Genome Analysis ===");
+    println!("Install Root      : {}", manifest.install_root);
+    println!("Store Ecosystem   : {}", manifest.detected_store);
+    println!("Engine & API      : {}", manifest.detected_engine);
+    println!("Anti-Cheat Risk   : {:?}", manifest.anticheat_risk);
+    println!("Safety Posture    : {:?}", manifest.safety_posture);
+    println!(
+        "Files Scanned     : {} ({} ms)",
+        manifest.files_scanned, manifest.analysis_duration_ms
+    );
+    println!(
+        "Detected AC       : {}",
+        if manifest.detected_anticheats.is_empty() {
+            "None".into()
+        } else {
+            manifest.detected_anticheats.join("; ")
+        }
+    );
+    println!(
+        "Shielded EXEs ({}) : {}",
+        manifest.shielded_executables.len(),
+        manifest.shielded_executables.join(", ")
+    );
+    println!(
+        "Shielded Drivers  : {}",
+        if manifest.shielded_drivers.is_empty() {
+            "None".into()
+        } else {
+            manifest.shielded_drivers.join(", ")
+        }
+    );
+    println!(
+        "Shielded Services : {}",
+        if manifest.shielded_services.is_empty() {
+            "None".into()
+        } else {
+            manifest.shielded_services.join(", ")
+        }
+    );
+    println!(
+        "Verified Signers  : {}",
+        if manifest.shielded_signers.is_empty() {
+            "None".into()
+        } else {
+            manifest.shielded_signers.join(", ")
+        }
+    );
+    println!(
+        "Launcher Stubs    : {}",
+        if manifest.discovered_launcher_stubs.is_empty() {
+            "None".into()
+        } else {
+            manifest.discovered_launcher_stubs.join(", ")
+        }
+    );
+    println!("\n--- 7-Phase Audit Trail ---");
+    for s in &manifest.analysis_steps {
+        println!("  • {s}");
+    }
+    Ok(())
+}
+
+fn cmd_telemetry(json: bool) -> Result<()> {
+    let mut prev = None;
+    let snap = zs_core::telemetry::collect_live_telemetry_snapshot(&mut prev);
+    if json {
+        println!("{}", serde_json::to_string_pretty(&snap)?);
+        return Ok(());
+    }
+
+    println!(
+        "=== ZeroState v2.0 Live Hardware Telemetry ({}) ===",
+        snap.sensor_source
+    );
+    println!(
+        "CPU Usage   : {:.1}%{}",
+        snap.cpu_usage_percent,
+        snap.cpu_temp_c
+            .map(|t| format!(" ({t:.0}°C)"))
+            .unwrap_or_default()
+    );
+    println!(
+        "RAM Usage   : {:.2} / {:.2} GB ({}% used, {:.2} GB free)",
+        snap.ram_used_mb as f64 / 1024.0,
+        snap.ram_total_mb as f64 / 1024.0,
+        snap.ram_load_percent,
+        snap.ram_available_mb as f64 / 1024.0
+    );
+    println!("Processes   : {}", snap.live_process_count);
+    println!(
+        "GPU         : {}",
+        snap.gpu_name.as_deref().unwrap_or("Unknown GPU")
+    );
+    println!(
+        "GPU Usage   : {}  |  Temp: {}  |  Clock: {}",
+        snap.gpu_usage_percent
+            .map(|u| format!("{u}%"))
+            .unwrap_or_else(|| "n/a".into()),
+        snap.gpu_temp_c
+            .map(|t| format!("{t:.0}°C"))
+            .unwrap_or_else(|| "n/a".into()),
+        snap.gpu_clock_mhz
+            .map(|c| format!("{c} MHz"))
+            .unwrap_or_else(|| "n/a".into()),
+    );
+    println!(
+        "GPU Power   : {} / {}",
+        snap.gpu_power_watts
+            .map(|w| format!("{w:.1} W"))
+            .unwrap_or_else(|| "n/a".into()),
+        snap.gpu_power_limit_watts
+            .map(|l| format!("{l:.0} W limit"))
+            .unwrap_or_else(|| "n/a".into()),
+    );
+    if let (Some(used), Some(total)) = (snap.vram_used_mb, snap.vram_total_mb) {
+        let pct = if total > 0 {
+            (used as f64 / total as f64) * 100.0
+        } else {
+            0.0
+        };
+        println!(
+            "VRAM Usage  : {:.2} / {:.2} GB ({:.1}%)",
+            used as f64 / 1024.0,
+            total as f64 / 1024.0,
+            pct
+        );
+    }
+    Ok(())
+}
+
 fn cmd_topology(json: bool) -> Result<()> {
     let summary = hardware::detect_hardware_summary()?;
     if json {
@@ -318,7 +510,11 @@ fn cmd_topology(json: bool) -> Result<()> {
     println!("Form Factor       : {:?}", summary.form_factor);
     println!(
         "Power Status      : {} (Battery: {})",
-        if summary.on_ac_power { "AC Online" } else { "On Battery" },
+        if summary.on_ac_power {
+            "AC Online"
+        } else {
+            "On Battery"
+        },
         summary
             .battery_percent
             .map(|p| format!("{p}%"))
@@ -339,12 +535,7 @@ fn cmd_topology(json: bool) -> Result<()> {
     Ok(())
 }
 
-fn cmd_dry_run(
-    target: Option<&str>,
-    tier: IsolationTier,
-    json: bool,
-    verbose: bool,
-) -> Result<()> {
+fn cmd_dry_run(target: Option<&str>, tier: IsolationTier, json: bool, verbose: bool) -> Result<()> {
     let orch = orchestrator::Orchestrator::new(None)?;
     let report = orch.run_dry_scan(target, tier)?;
 
@@ -353,24 +544,18 @@ fn cmd_dry_run(
         return Ok(());
     }
 
-    println!("=== ZeroState 5-Stage Safety Engine Dry-Run ===");
-    println!("Scan Latency      : {} ms (cached local Authenticode)", report.scan_duration_ms);
+    println!("=== ZeroState v2.0 Zero-Handle 5-Stage Safety Engine Dry-Run ===");
+    println!("Scan Latency      : {} ms", report.scan_duration_ms);
+    println!("Hard-Safe Active  : {}", report.anticheat_hard_safe_active);
+    println!("Static Shields    : {}", report.static_shields.len());
     println!("Tier Preview      : {:?}", tier);
     println!("Total Processes   : {}", report.total_processes);
     println!("  PROTECTED       : {}", report.protected_count);
     println!("  THROTTLE_ONLY   : {}", report.throttle_count);
     println!("  FREEZE          : {}", report.freeze_count);
     println!(
-        "Est. Reclaim RAM  : {} MB (working sets before Standby Purge)",
+        "Est. Reclaim RAM  : {} MB (surgical bloat working sets)",
         report.estimated_reclaimable_ram_mb
-    );
-    println!(
-        "VRAM-Heavy Apps   : {}",
-        if report.vram_heavy_candidates.is_empty() {
-            "None currently running".to_string()
-        } else {
-            report.vram_heavy_candidates.join(", ")
-        }
     );
 
     println!("\n--- Sample Candidates to FREEZE (Top 15 by RAM) ---");
@@ -379,25 +564,15 @@ fn cmd_dry_run(
         .iter()
         .filter(|e| e.bucket == ProcessBucket::Freeze)
         .collect();
-    freeze_entries.sort_by(|a, b| b.working_set_mb.cmp(&a.working_set_mb));
-    for e in freeze_entries.iter().take(if verbose { usize::MAX } else { 15 }) {
+    freeze_entries.sort_by_key(|e| std::cmp::Reverse(e.working_set_mb));
+    for e in freeze_entries
+        .iter()
+        .take(if verbose { usize::MAX } else { 15 })
+    {
         let vram_tag = if e.vram_heavy_flag { " [VRAM]" } else { "" };
         println!(
             "  PID {:>6} | {:>5} MB | {:<28}{} | {}",
             e.pid, e.working_set_mb, e.exe_name, vram_tag, e.reason
-        );
-    }
-
-    println!("\n--- Sample THROTTLE_ONLY (EcoQoS + Core Quarantine + Low I/O) ---");
-    for e in report
-        .entries
-        .iter()
-        .filter(|e| e.bucket == ProcessBucket::ThrottleOnly)
-        .take(if verbose { usize::MAX } else { 10 })
-    {
-        println!(
-            "  PID {:>6} | {:>5} MB | {:<28} | {}",
-            e.pid, e.working_set_mb, e.exe_name, e.reason
         );
     }
 

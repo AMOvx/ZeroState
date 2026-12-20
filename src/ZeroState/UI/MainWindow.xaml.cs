@@ -19,9 +19,11 @@ namespace ZeroState.UI
     {
         private readonly ZeroStateClient _client = new();
         private readonly DispatcherTimer _statusTimer = new() { Interval = TimeSpan.FromMilliseconds(500) };
+        private readonly DispatcherTimer _telemetryTimer = new() { Interval = TimeSpan.FromMilliseconds(1500) };
 
         private MachineIdentity _machine = new();
         private HardwareSummary? _hardware;
+        private LiveHardwareTelemetry? _telemetry;
         private ProfileStore _profiles = new();
         private List<DetectedGame> _detectedGames = new();
         private WindowsOptimizerState _winState = new();
@@ -35,45 +37,63 @@ namespace ZeroState.UI
         private int _liveProcessCount;
         private int _pausedServiceCount;
         private bool _cleaning;
+        private bool _telemetryBusy;
+        private bool _exitingCompletely;
         private bool _advanced;
         private bool _loaded;
 
         public MainWindow()
         {
             InitializeComponent();
-            AboutText.Text = $"ZeroState v{Installer.Version}  ·  by AMO  ·  2 binaries (ZeroState.exe + ZeroStateCore.exe)  ·  0% UI overhead in-game  ·  Anti-cheat safe";
+            AboutText.Text = $"ZeroState v{Installer.Version}  ·  by AMO  ·  7-Phase Deep Game Genome Analyzer  ·  Zero-Handle Anti-Cheat Hard-Safe  ·  0% UI overhead in-game";
             SetAutoStart.IsChecked = Installer.IsAutoStartEnabled();
+            SetZeroResourceClose.IsChecked = Installer.IsZeroResourceCloseEnabled();
             _statusTimer.Tick += async (_, _) => await PollStatusAndAutoExitAsync();
+            _telemetryTimer.Tick += async (_, _) => await PollLiveTelemetryAsync();
             Loaded += async (_, _) => await InitializeDashboardAsync();
+            Closing += Window_Closing;
         }
 
         private async Task InitializeDashboardAsync()
         {
             _loaded = true;
             _statusTimer.Start();
+            _telemetryTimer.Start();
+
+            // Ensure the native Win32 Tray Shield is running at normal Medium IL (if auto-start is enabled);
+            // its single-instance mutex prevents duplicates cleanly.
+            if (Installer.IsAutoStartEnabled())
+            {
+                var coreExe = Paths.FindCoreExe();
+                if (coreExe != null) Installer.StartTrayShield(Path.GetDirectoryName(coreExe)!);
+            }
 
             // 1. Instant local CPU/GPU probe & live Windows optimizer state (<5 ms)
             _machine = await Task.Run(HardwareProbe.ReadMachineIdentity);
             _winState = await Task.Run(SystemScanner.ReadWindowsOptimizerState);
             HeroCpu.Text = _machine.CpuName;
             HeroGpu.Text = _machine.GpuName;
+            TelGpuModelBadge.Text = _machine.GpuName;
             UpdateProcessCardHeadline();
             RenderOptimizer();
 
-            // 2. Parallel load of Rust topology, real installed games (Steam/Epic/Riot), profiles, presets, last session
+            // 2. Parallel load of Rust topology, live telemetry, real installed games, profiles, presets, last session
             var hwTask = _client.GetHardwareSummaryAsync();
+            var telTask = _client.GetLiveTelemetryAsync();
             var profTask = _client.GetProfilesAsync();
             var optTask = _client.GetConfigPresetsAsync();
             var sessTask = _client.GetLastSessionReportAsync();
             var detectTask = Task.Run(SystemScanner.DiscoverInstalledGames);
 
-            await Task.WhenAll(hwTask, profTask, optTask, sessTask, detectTask);
+            await Task.WhenAll(hwTask, telTask, profTask, optTask, sessTask, detectTask);
             _hardware = hwTask.Result;
+            _telemetry = telTask.Result;
             _profiles = profTask.Result;
             _presets = optTask.Result;
             _lastSession = sessTask.Result;
             _detectedGames = detectTask.Result;
 
+            if (_telemetry != null) RenderLiveTelemetry(_telemetry);
             RenderHero();
             RenderGames();
             RenderOptimizer();
@@ -84,14 +104,127 @@ namespace ZeroState.UI
             await RefreshAuditAsync(silent: true);
         }
 
+        // ---- On-Demand Live Hardware Telemetry (ONLY runs while Home tab is visible; 0% when minimized/closed) ----
+        private async Task PollLiveTelemetryAsync()
+        {
+            if (_telemetryBusy || _exitingCompletely || !IsVisible || WindowState == WindowState.Minimized || PageHome.Visibility != Visibility.Visible)
+                return;
+
+            _telemetryBusy = true;
+            try
+            {
+                var snap = await _client.GetLiveTelemetryAsync();
+                if (snap != null && !_exitingCompletely)
+                {
+                    _telemetry = snap;
+                    if (snap.LiveProcessCount > 0) _liveProcessCount = snap.LiveProcessCount;
+                    RenderLiveTelemetry(snap);
+                    UpdateProcessCardHeadline();
+                }
+            }
+            finally
+            {
+                _telemetryBusy = false;
+            }
+        }
+
+        private void RenderLiveTelemetry(LiveHardwareTelemetry t)
+        {
+            const double maxBarWidth = 210.0;
+
+            if (!string.IsNullOrWhiteSpace(t.GpuName))
+                TelGpuModelBadge.Text = t.GpuName;
+            if (!string.IsNullOrWhiteSpace(t.SensorSource))
+                TelSourceMeta.Text = $"{t.SensorSource}  ·  pauses on minimize · 0% when closed";
+
+            // 1. CPU Live
+            TelCpuMain.Text = $"{t.CpuUsagePercent:F1}%";
+            TelCpuMain.Foreground = (Brush)FindResource(t.CpuUsagePercent >= 85 ? "Warn" : "Text");
+            TelCpuFill.Width = Math.Clamp(t.CpuUsagePercent / 100.0, 0.0, 1.0) * maxBarWidth;
+            TelCpuFill.Background = (Brush)FindResource(t.CpuUsagePercent >= 85 ? "Warn" : "Accent");
+            TelCpuSub.Text = t.CpuTempC.HasValue
+                ? $"{t.LiveProcessCount} procs  ·  {t.CpuTempC.Value:F0}°C"
+                : $"{t.LiveProcessCount} live processes";
+
+            // 2. RAM Live
+            double ramUsedGb = t.RamUsedMb / 1024.0;
+            double ramTotalGb = t.RamTotalMb / 1024.0;
+            double ramFreeGb = t.RamAvailableMb / 1024.0;
+            TelRamMain.Text = $"{ramUsedGb:F1} / {ramTotalGb:F1} GB";
+            TelRamMain.Foreground = (Brush)FindResource(t.RamLoadPercent >= 85 ? "Warn" : "Text");
+            TelRamFill.Width = Math.Clamp(t.RamLoadPercent / 100.0, 0.0, 1.0) * maxBarWidth;
+            TelRamFill.Background = (Brush)FindResource(t.RamLoadPercent >= 85 ? "Warn" : "Azure");
+            TelRamSub.Text = $"{t.RamLoadPercent}% used  ·  {ramFreeGb:F1} GB free";
+
+            // 3. GPU Usage & Electricity (Watts / Limit / Temp / Clock)
+            if (t.GpuUsagePercent.HasValue && t.GpuPowerWatts.HasValue)
+            {
+                TelGpuMain.Text = $"{t.GpuUsagePercent.Value}%  ·  {t.GpuPowerWatts.Value:F1} W";
+            }
+            else if (t.GpuPowerWatts.HasValue)
+            {
+                TelGpuMain.Text = $"{t.GpuPowerWatts.Value:F1} W";
+            }
+            else if (t.GpuUsagePercent.HasValue)
+            {
+                TelGpuMain.Text = $"{t.GpuUsagePercent.Value}%";
+            }
+            else
+            {
+                TelGpuMain.Text = "Idle / DXGI";
+            }
+
+            double gpuRatio = t.GpuUsagePercent.HasValue
+                ? t.GpuUsagePercent.Value / 100.0
+                : (t.GpuPowerWatts.HasValue && t.GpuPowerLimitWatts.HasValue && t.GpuPowerLimitWatts.Value > 0
+                    ? t.GpuPowerWatts.Value / t.GpuPowerLimitWatts.Value
+                    : 0.0);
+            bool gpuHot = t.GpuTempC.HasValue && t.GpuTempC.Value >= 82f;
+            TelGpuMain.Foreground = (Brush)FindResource(gpuHot ? "Warn" : "Accent");
+            TelGpuFill.Width = Math.Clamp(gpuRatio, 0.0, 1.0) * maxBarWidth;
+            TelGpuFill.Background = (Brush)FindResource(gpuHot ? "Warn" : "Accent");
+
+            var gpuParts = new List<string>();
+            if (t.GpuTempC.HasValue) gpuParts.Add($"{t.GpuTempC.Value:F0}°C");
+            if (t.GpuPowerWatts.HasValue && t.GpuPowerLimitWatts.HasValue)
+                gpuParts.Add($"{t.GpuPowerWatts.Value:F0}/{t.GpuPowerLimitWatts.Value:F0} W");
+            else if (t.GpuPowerWatts.HasValue)
+                gpuParts.Add($"{t.GpuPowerWatts.Value:F1} W draw");
+            if (t.GpuClockMhz.HasValue) gpuParts.Add($"{t.GpuClockMhz.Value} MHz");
+            TelGpuSub.Text = gpuParts.Count > 0 ? string.Join(" · ", gpuParts) : (t.GpuName ?? "GPU sensor ready");
+
+            // 4. GPU VRAM Live
+            if (t.VramUsedMb.HasValue && t.VramTotalMb.HasValue && t.VramTotalMb.Value > 0)
+            {
+                double vUsedGb = t.VramUsedMb.Value / 1024.0;
+                double vTotGb = t.VramTotalMb.Value / 1024.0;
+                double vPct = (double)t.VramUsedMb.Value / t.VramTotalMb.Value * 100.0;
+                TelVramMain.Text = $"{vUsedGb:F2} / {vTotGb:F1} GB";
+                TelVramMain.Foreground = (Brush)FindResource(vPct >= 88.0 ? "Warn" : "Azure");
+                TelVramFill.Width = Math.Clamp(vPct / 100.0, 0.0, 1.0) * maxBarWidth;
+                TelVramFill.Background = (Brush)FindResource(vPct >= 88.0 ? "Warn" : "Azure");
+                TelVramSub.Text = t.GpuMemClockMhz.HasValue
+                    ? $"{vPct:F0}% used  ·  {t.GpuMemClockMhz.Value} MHz mem"
+                    : $"{vPct:F0}% dedicated VRAM";
+            }
+            else
+            {
+                TelVramMain.Text = "—";
+                TelVramFill.Width = 0;
+                TelVramSub.Text = "Dedicated VRAM unavailable";
+            }
+        }
+
         // ---- Zero-Overhead Auto-Exit Law: exit immediately to 0 MB / 0% CPU when a game arms ----
         private async Task PollStatusAndAutoExitAsync()
         {
+            if (_exitingCompletely) return;
             var (connected, status) = await _client.TryGetStatusAsync();
 
             if (connected && status != null && (status.State == "Arming" || status.State == "Isolated"))
             {
                 _statusTimer.Stop();
+                _telemetryTimer.Stop();
                 BgWaves.StopRendering();
                 HeroLogo.StopRendering();
                 SideLogo.StopRendering();
@@ -221,6 +354,32 @@ namespace ZeroState.UI
 
         private void RenderMachineTips()
         {
+            HealthCheckPills.Children.Clear();
+            void AddHealthPill(string text, string brushKey)
+            {
+                var fg = (Brush)FindResource(brushKey);
+                HealthCheckPills.Children.Add(new Border
+                {
+                    CornerRadius = new CornerRadius(9),
+                    BorderThickness = new Thickness(1),
+                    BorderBrush = brushKey == "Muted" ? (Brush)FindResource("Line2") : fg,
+                    Padding = new Thickness(10, 3, 10, 3),
+                    Margin = new Thickness(0, 0, 8, 8),
+                    Child = new TextBlock { Text = text, FontSize = 11.5, FontWeight = FontWeights.SemiBold, Foreground = fg }
+                });
+            }
+
+            // Read-only PC Gaming Health Check (inspired by ZeroHook diagnostics — 100% safe, zero HVCI/ACL mutations)
+            bool acOk = _telemetry?.OnAcPower ?? _hardware?.OnAcPower ?? true;
+            AddHealthPill(acOk ? "AC Power ✓" : "On Battery ⚠", acOk ? "Accent" : "Warn");
+            AddHealthPill(_winState.GameModeEnabled ? "Game Mode ✓" : "Game Mode Off", _winState.GameModeEnabled ? "Accent" : "Warn");
+            AddHealthPill(!_winState.GameDvrEnabled ? "Game DVR Off ✓" : "Game DVR Active ⚠", !_winState.GameDvrEnabled ? "Accent" : "Warn");
+            AddHealthPill(_winState.HagsEnabled ? "HAGS ✓" : "HAGS Off", _winState.HagsEnabled ? "Accent" : "Muted");
+            AddHealthPill(_winState.SvcHostConsolidated ? "SvcHost Grouped ✓" : $"{_winState.SvcHostCount} Split SvcHosts ⚠", _winState.SvcHostConsolidated ? "Accent" : "Warn");
+            AddHealthPill("HVCI / Secure Boot Untouched ✓", "Azure");
+            int shieldCount = _lastAudit?.StaticShields.Count ?? 0;
+            AddHealthPill(shieldCount > 0 ? $"{shieldCount} Game Shields Active ✓" : "Zero-Handle Shield ✓", "Accent");
+
             MachineTips.Children.Clear();
             void AddTip(string bullet, string body)
             {
@@ -238,8 +397,13 @@ namespace ZeroState.UI
 
             if (_lastSession != null)
             {
-                AddTip("★", $"Last session ({_lastSession.TargetName}): reclaimed {_lastSession.RamReclaimedMb} MB RAM, froze {_lastSession.FrozenCount} bloat apps, restored cleanly.");
+                RenderLastSessionCard(_lastSession);
             }
+            else
+            {
+                LastSessionCard.Visibility = Visibility.Collapsed;
+            }
+
             if (_hardware?.FormFactor == "Laptop")
             {
                 AddTip("→", "Laptop detected: ZeroState avoids aggressive CPU turbo spikes so shared TDP stays available for your discrete GPU.");
@@ -253,7 +417,47 @@ namespace ZeroState.UI
             {
                 AddTip("→", $"Windows is running {_winState.SvcHostCount} split svchost.exe processes. Turn on SvcHost Grouping in Optimizer to drop ~30 processes permanently after reboot.");
             }
+            AddTip("→", "Thermal & fan tools (ThrottleStop, MSI Afterburner, RTSS, FrameForge, FanControl, GHelper) are Stage-1 Protected — never frozen or EcoQoS-throttled.");
             AddTip("→", "Need instant recovery in-game? Press Ctrl + Alt + Shift + R anytime — handled by the 1.5 MB native tray shield.");
+        }
+
+        private void RenderLastSessionCard(SessionReport s)
+        {
+            LastSessionCard.Visibility = Visibility.Visible;
+            var verdict = string.IsNullOrWhiteSpace(s.BottleneckVerdict) ? "Balanced / Clean" : s.BottleneckVerdict;
+            var vKey = verdict.Contains("Thermal", StringComparison.OrdinalIgnoreCase) || verdict.Contains("RAM", StringComparison.OrdinalIgnoreCase)
+                ? "Warn"
+                : verdict.Contains("Balanced", StringComparison.OrdinalIgnoreCase) ? "Accent" : "Azure";
+            var vBrush = (Brush)FindResource(vKey);
+            SessionVerdictText.Text = verdict;
+            SessionVerdictText.Foreground = vBrush;
+            SessionVerdictPill.BorderBrush = vBrush;
+
+            var mins = s.DurationSecs / 60;
+            var secs = s.DurationSecs % 60;
+            SessionMetaText.Text = $"{s.TargetName}  ·  {s.Tier}  ·  {mins}m {secs:00}s";
+
+            SessMemMetric.Text = $"+{s.RamReclaimedMb} MB / +{s.VramReclaimedMb} MB";
+            SessCpuMetric.Text = $"{s.BackgroundCpuPercentBefore:F1}% → {s.BackgroundCpuPercentDuring:F1}%";
+            SessFaultMetric.Text = $"{s.HardPageFaultsPerSecAvg:F1}/s  ·  {s.MidSessionStandbyPurges}x";
+
+            var timerStr = s.ActualTimerResolutionMs > 0 ? $"{s.ActualTimerResolutionMs:F2} ms" : "n/a";
+            var thermStr = s.ThermalGuardTriggered
+                ? "Guard stepped down"
+                : (s.PeakCpuTempC.HasValue ? $"{s.PeakCpuTempC.Value:F0}°C CPU" : "Normal");
+            SessTimerMetric.Text = $"{timerStr} · {thermStr}";
+
+            SessionAdviceList.Children.Clear();
+            foreach (var tip in s.BottleneckAdvice)
+            {
+                SessionAdviceList.Children.Add(new TextBlock
+                {
+                    Style = (Style)FindResource("MutedT"),
+                    FontSize = 12.5,
+                    Margin = new Thickness(0, 2, 0, 2),
+                    Text = "•  " + tip
+                });
+            }
         }
 
         private List<DetectedGame> GetUntrackedDetectedGames()
@@ -373,10 +577,22 @@ namespace ZeroState.UI
             };
             trackBtn.Click += async (_, _) =>
             {
-                var msg = await _client.AddManualExeAsync(d.Name, d.ExePath, _selectedTier, d.LauncherStubs);
-                _profiles = await _client.GetProfilesAsync();
-                RenderGames();
-                Toast(msg);
+                trackBtn.IsEnabled = false;
+                trackBtn.Content = "Analyzing…";
+                AnalyzeBanner.Visibility = Visibility.Visible;
+                AnalyzeBannerText.Text = $"Deep-analyzing '{d.Name}' (crawling all binaries, PE imports, Authenticode signers, Windows services & kernel anti-cheat drivers)…";
+                try
+                {
+                    var msg = await _client.AddManualExeAsync(d.Name, d.ExePath, _selectedTier, d.LauncherStubs);
+                    _profiles = await _client.GetProfilesAsync();
+                    RenderGames();
+                    await RefreshAuditAsync(silent: true);
+                    Toast(msg);
+                }
+                finally
+                {
+                    AnalyzeBanner.Visibility = Visibility.Collapsed;
+                }
             };
 
             Grid.SetColumn(trackBtn, 1);
@@ -394,6 +610,7 @@ namespace ZeroState.UI
 
         private Border BuildGameCard(GameProfile p)
         {
+            var outer = new StackPanel();
             var g = new Grid();
             g.ColumnDefinitions.Add(new ColumnDefinition());
             g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -402,19 +619,91 @@ namespace ZeroState.UI
             var titleRow = new StackPanel { Orientation = Orientation.Horizontal };
             titleRow.Children.Add(new TextBlock { Text = p.DisplayName, FontSize = 16, FontWeight = FontWeights.SemiBold });
             titleRow.Children.Add(MakePillBadge(p.Tier, "Accent"));
+            if (p.Shield != null)
+            {
+                bool hardSafe = string.Equals(p.Shield.SafetyPosture, "AntiCheatHardSafe", StringComparison.OrdinalIgnoreCase);
+                titleRow.Children.Add(MakePillBadge(hardSafe ? "Anti-Cheat Hard-Safe" : "Genome Shielded", hardSafe ? "Accent" : "Azure"));
+                titleRow.Children.Add(MakePillBadge(p.Shield.DetectedStore, "Muted"));
+            }
             left.Children.Add(titleRow);
             left.Children.Add(new TextBlock { Style = (Style)FindResource("MonoT"), Margin = new Thickness(0, 5, 0, 0), Text = p.ExePath ?? p.ExeName });
-            if (p.LauncherStubs.Count > 0)
+            if (p.Shield != null)
+            {
+                var s = p.Shield;
+                var acNote = s.DetectedAntiCheats.Count > 0 ? string.Join(" · ", s.DetectedAntiCheats) : "No kernel anti-cheat detected";
+                left.Children.Add(new TextBlock
+                {
+                    Style = (Style)FindResource("MutedT"),
+                    FontSize = 12,
+                    Margin = new Thickness(0, 4, 0, 0),
+                    Text = $"{s.DetectedEngine}  ·  {s.ExecutablesFound} EXEs, {s.DriversFound} drivers, {s.ShieldedServices.Count} services shielded ({s.FilesScanned:N0} files scanned in {s.AnalysisDurationMs} ms)"
+                });
+                left.Children.Add(new TextBlock
+                {
+                    Style = (Style)FindResource("MutedT"),
+                    FontSize = 11.5,
+                    Foreground = (Brush)FindResource(s.DetectedAntiCheats.Count > 0 ? "Accent" : "Muted"),
+                    Margin = new Thickness(0, 2, 0, 0),
+                    Text = "Shield Intelligence: " + acNote
+                });
+            }
+            else if (p.LauncherStubs.Count > 0)
+            {
                 left.Children.Add(new TextBlock { Style = (Style)FindResource("MutedT"), FontSize = 12, Margin = new Thickness(0, 3, 0, 0), Text = "Launcher stubs: " + p.StubSummary });
+            }
 
             var actions = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+
+            // Deep Analyze / Re-analyze button
             if (!string.IsNullOrWhiteSpace(p.ExePath))
             {
-                var gpuBtn = new Button { Style = (Style)FindResource("Small"), Content = "High-Perf GPU", Margin = new Thickness(0, 0, 8, 0) };
-                gpuBtn.Click += (_, _) =>
+                var analyzeBtn = new Button
+                {
+                    Style = (Style)FindResource("Small"),
+                    Content = p.Shield != null ? "Re-analyze" : "Deep Analyze",
+                    Margin = new Thickness(0, 0, 8, 0),
+                    BorderBrush = (Brush)FindResource("Azure"),
+                    Foreground = (Brush)FindResource("Azure")
+                };
+                analyzeBtn.Click += async (_, _) =>
+                {
+                    analyzeBtn.IsEnabled = false;
+                    analyzeBtn.Content = "Analyzing…";
+                    AnalyzeBanner.Visibility = Visibility.Visible;
+                    AnalyzeBannerText.Text = $"Running 7-Phase Deep Game Genome Analysis on '{p.DisplayName}'…";
+                    try
+                    {
+                        var manifest = await _client.AnalyzeGameAsync(p.DisplayName, p.ExePath, saveToProfile: true, tier: p.Tier);
+                        _profiles = await _client.GetProfilesAsync();
+                        RenderGames();
+                        await RefreshAuditAsync(silent: true);
+                        if (manifest != null)
+                            Toast($"Shielded '{p.DisplayName}': {manifest.ExecutablesFound} EXEs, {manifest.DriversFound} drivers, {manifest.ShieldedServices.Count} services ({manifest.SafetyPosture}).");
+                        else
+                            Toast($"Could not analyze '{p.DisplayName}'.");
+                    }
+                    finally
+                    {
+                        AnalyzeBanner.Visibility = Visibility.Collapsed;
+                    }
+                };
+                actions.Children.Add(analyzeBtn);
+
+                bool alreadyGpu = _winState.HighPerfGpuExes.Any(x => string.Equals(x, p.ExePath, StringComparison.OrdinalIgnoreCase));
+                var gpuBtn = new Button
+                {
+                    Style = (Style)FindResource("Small"),
+                    Content = alreadyGpu ? "Discrete GPU ✓" : "Force Discrete GPU",
+                    Margin = new Thickness(0, 0, 8, 0),
+                    BorderBrush = alreadyGpu ? (Brush)FindResource("Accent") : (Brush)FindResource("Line2"),
+                    Foreground = alreadyGpu ? (Brush)FindResource("Accent") : (Brush)FindResource("Text")
+                };
+                gpuBtn.Click += async (_, _) =>
                 {
                     var msg = SystemScanner.SetHighPerfGpuDirect(p.ExePath);
+                    _ = await _client.SetHighPerfGpuAsync(p.ExePath);
                     _winState = SystemScanner.ReadWindowsOptimizerState();
+                    RenderGames();
                     RenderOptimizer();
                     Toast(msg);
                 };
@@ -432,6 +721,7 @@ namespace ZeroState.UI
                 _profiles.Profiles.RemoveAll(x => string.Equals(x.Id, p.Id, StringComparison.OrdinalIgnoreCase) && string.Equals(x.ExeName, p.ExeName, StringComparison.OrdinalIgnoreCase));
                 await _client.SyncProfilesAsync(_profiles);
                 RenderGames();
+                await RefreshAuditAsync(silent: true);
                 Toast($"Removed '{p.DisplayName}'.");
             };
             actions.Children.Add(delBtn);
@@ -439,8 +729,42 @@ namespace ZeroState.UI
             Grid.SetColumn(actions, 1);
             g.Children.Add(left);
             g.Children.Add(actions);
+            outer.Children.Add(g);
 
-            return new Border { Style = (Style)FindResource("Card"), Margin = new Thickness(0, 0, 0, 10), Padding = new Thickness(20, 15, 20, 15), Child = g };
+            // Expandable Blueprint Summary showing EVERY shielded EXE, driver, service & verified signer!
+            if (p.Shield != null)
+            {
+                var exp = new Expander
+                {
+                    Header = $"View Immutable Shield Blueprint ({p.Shield.ExecutablesFound} EXEs · {p.Shield.DriversFound} drivers · {p.Shield.ShieldedServices.Count} services · {p.Shield.ShieldedSigners.Count} signers)",
+                    Foreground = (Brush)FindResource("Muted"),
+                    FontSize = 12,
+                    Margin = new Thickness(0, 10, 0, 0)
+                };
+                var det = new StackPanel { Margin = new Thickness(8, 8, 0, 2) };
+                void AddDetailLine(string label, string val)
+                {
+                    if (string.IsNullOrWhiteSpace(val)) return;
+                    det.Children.Add(new TextBlock
+                    {
+                        Style = (Style)FindResource("MonoT"),
+                        FontSize = 11.5,
+                        TextWrapping = TextWrapping.Wrap,
+                        Margin = new Thickness(0, 2, 0, 2),
+                        Text = $"{label}: {val}"
+                    });
+                }
+                AddDetailLine("Install Root", p.Shield.InstallRoot);
+                AddDetailLine("Shielded EXEs", string.Join(", ", p.Shield.ShieldedExecutables));
+                AddDetailLine("Kernel Drivers", p.Shield.ShieldedDrivers.Count > 0 ? string.Join(", ", p.Shield.ShieldedDrivers) : "None");
+                AddDetailLine("Shielded Services", p.Shield.ShieldedServices.Count > 0 ? string.Join(", ", p.Shield.ShieldedServices) : "None");
+                AddDetailLine("Verified Signers", p.Shield.ShieldedSigners.Count > 0 ? string.Join(", ", p.Shield.ShieldedSigners) : "None");
+                AddDetailLine("Launcher Stubs", p.LauncherStubs.Count > 0 ? string.Join(", ", p.LauncherStubs) : "Direct launch");
+                exp.Content = det;
+                outer.Children.Add(exp);
+            }
+
+            return new Border { Style = (Style)FindResource("Card"), Margin = new Thickness(0, 0, 0, 10), Padding = new Thickness(20, 15, 20, 15), Child = outer };
         }
 
         private Border BuildFolderCard(FolderWatchRule f)
@@ -568,27 +892,27 @@ namespace ZeroState.UI
                 var qBtn = new Button { Style = (Style)FindResource("Primary"), Content = "Optimized Quality", Margin = new Thickness(0, 0, 8, 0), Padding = new Thickness(16, 9, 16, 9) };
                 qBtn.Click += async (_, _) =>
                 {
-                    Toast(await _client.ApplyConfigPresetAsync(p.GameId, "OptimizedQuality"));
+                    Toast(await _client.ApplyConfigPresetAsync(p.GameId, "OptimizedQuality", p.ConfigPath));
                     _presets = await _client.GetConfigPresetsAsync();
                     RenderOptimizer();
                 };
                 var maxBtn = new Button { Style = (Style)FindResource("Ghost"), Content = "Low-End Max FPS", Margin = new Thickness(0, 0, 8, 0), Padding = new Thickness(14, 9, 14, 9) };
                 maxBtn.Click += async (_, _) =>
                 {
-                    Toast(await _client.ApplyConfigPresetAsync(p.GameId, "LowEndMaxFps"));
+                    Toast(await _client.ApplyConfigPresetAsync(p.GameId, "LowEndMaxFps", p.ConfigPath));
                     _presets = await _client.GetConfigPresetsAsync();
                     RenderOptimizer();
                 };
+                btns.Children.Add(qBtn);
+                btns.Children.Add(maxBtn);
                 var revBtn = new Button { Style = (Style)FindResource("Small"), Content = "Revert", IsEnabled = p.BackupExists };
                 revBtn.Click += async (_, _) =>
                 {
-                    Toast(await _client.RevertConfigPresetAsync(p.GameId));
+                    Toast(await _client.RevertConfigPresetAsync(p.GameId, p.ConfigPath));
                     _presets = await _client.GetConfigPresetsAsync();
                     RenderOptimizer();
                 };
 
-                btns.Children.Add(qBtn);
-                btns.Children.Add(maxBtn);
                 btns.Children.Add(revBtn);
 
                 Grid.SetColumn(btns, 1);
@@ -634,10 +958,27 @@ namespace ZeroState.UI
 
             SafetyBadge.Visibility = Visibility.Visible;
             SafetyBadgeText.Text = $"{gb:F1}G";
-            SafetyTitle.Text = $"{gb:F1} GB reclaimable across {report.FreezeCount} safe processes";
-            SafetySub.Text = $"Scanned {report.TotalProcesses} live processes in {report.ScanDurationMs} ms · {report.ProtectedCount} OS/Anti-Cheat/AMO protected · {report.ThrottleCount} audio/launcher kept alive.";
+            SafetyTitle.Text = $"{gb:F1} GB reclaimable across {report.FreezeCount} safe bloat processes";
+            SafetySub.Text = $"Zero-Handle scan of {report.TotalProcesses} live processes in {report.ScanDurationMs} ms · {report.ProtectedCount} live protected + {report.StaticShields.Count} immutable game/anti-cheat shields · {report.ThrottleCount} throttled.";
+
+            // Anti-Cheat Hard-Safe Live Banner
+            HardSafeBanner.Visibility = Visibility.Visible;
+            if (report.AntiCheatHardSafeActive)
+            {
+                HardSafeTitle.Text = "ANTI-CHEAT HARD-SAFE MODE ACTIVE";
+                var acList = report.ActiveAntiCheatsDetected.Count > 0
+                    ? "Active kernel anti-cheat detected: " + string.Join(", ", report.ActiveAntiCheatsDetected) + " · "
+                    : "";
+                HardSafeBody.Text = acList + "0 OpenProcess handles on games/anti-cheats · 0 SeDebugPrivilege · 0 global memory strip · 0 WFP blocks · 0 CoD file access.";
+            }
+            else
+            {
+                HardSafeTitle.Text = "ZERO-HANDLE ANTI-CHEAT SHIELD READY";
+                HardSafeBody.Text = "No SeDebugPrivilege · No global MemoryEmptyWorkingSets · No WFP default-block · No Call of Duty file access · Automatically locks into Hard-Safe when any kernel anti-cheat runs.";
+            }
 
             RenderHero();
+            RenderMachineTips();
             RenderAuditRows();
             if (!silent) Toast($"Audit finished in {report.ScanDurationMs} ms — {gb:F1} GB reclaimable.");
         }
@@ -645,18 +986,68 @@ namespace ZeroState.UI
         private void RenderAuditRows()
         {
             AuditRows.Children.Clear();
+            StaticShieldRows.Children.Clear();
             if (_lastAudit == null) return;
 
             var q = (AuditSearch.Text ?? "").Trim();
+
+            // 1. Render Immutable Static Game & Anti-Cheat Shields (ALWAYS visible on All & Protected tabs even when games are closed!)
+            bool showStatic = _auditFilter == "All" || _auditFilter == "Protected";
+            var filteredShields = showStatic
+                ? _lastAudit.StaticShields
+                    .Where(s => string.IsNullOrEmpty(q)
+                        || s.Name.Contains(q, StringComparison.OrdinalIgnoreCase)
+                        || s.Category.Contains(q, StringComparison.OrdinalIgnoreCase)
+                        || s.SourceGame.Contains(q, StringComparison.OrdinalIgnoreCase)
+                        || s.Detail.Contains(q, StringComparison.OrdinalIgnoreCase))
+                    .ToList()
+                : new List<StaticShieldEntry>();
+
+            StaticShieldsCard.Visibility = filteredShields.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+            if (filteredShields.Count > 0)
+            {
+                StaticShieldsHeader.Text = $"IMMUTABLE GAME & ANTI-CHEAT SHIELDS ({filteredShields.Count} ALWAYS PROTECTED — EVEN WHEN GAME IS CLOSED)";
+                foreach (var s in filteredShields)
+                {
+                    var row = new Grid { Margin = new Thickness(4, 4, 4, 4) };
+                    row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(110) });
+                    row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(240) });
+                    row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(150) });
+                    row.ColumnDefinitions.Add(new ColumnDefinition());
+
+                    var catPill = MakePillBadge(s.Category, s.Category == "Anti-Cheat" || s.Category == "Kernel Driver" ? "Accent" : "Azure");
+                    catPill.Margin = new Thickness(0);
+                    catPill.HorizontalAlignment = HorizontalAlignment.Left;
+
+                    var nameTxt = new TextBlock { Text = s.Name, FontWeight = FontWeights.SemiBold, FontSize = 12.5, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
+                    var gameTxt = new TextBlock { Text = s.SourceGame, Style = (Style)FindResource("MonoT"), FontSize = 11.5, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
+                    var detTxt = new TextBlock { Text = s.Detail, Style = (Style)FindResource("MutedT"), FontSize = 11.5, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
+
+                    Grid.SetColumn(nameTxt, 1);
+                    Grid.SetColumn(gameTxt, 2);
+                    Grid.SetColumn(detTxt, 3);
+                    row.Children.Add(catPill);
+                    row.Children.Add(nameTxt);
+                    row.Children.Add(gameTxt);
+                    row.Children.Add(detTxt);
+
+                    StaticShieldRows.Children.Add(row);
+                    StaticShieldRows.Children.Add(new Border { Height = 1, Background = (Brush)FindResource("Line"), Opacity = 0.55 });
+                }
+            }
+
+            // 2. Render ALL live processes (no 120-row cutoff hiding protected processes!)
             var filtered = _lastAudit.Entries
-                .Where(e => _auditFilter == "All" || string.Equals(e.Bucket, _auditFilter, StringComparison.OrdinalIgnoreCase))
+                .Where(e => _auditFilter == "All"
+                    || (_auditFilter == "Protected" && (e.Bucket == "Protected" || e.Bucket == "Target"))
+                    || string.Equals(e.Bucket, _auditFilter, StringComparison.OrdinalIgnoreCase))
                 .Where(e => string.IsNullOrEmpty(q)
                     || e.ExeName.Contains(q, StringComparison.OrdinalIgnoreCase)
                     || e.Reason.Contains(q, StringComparison.OrdinalIgnoreCase)
                     || (e.Signer != null && e.Signer.Contains(q, StringComparison.OrdinalIgnoreCase)))
                 .OrderByDescending(e => e.Bucket == "Freeze")
                 .ThenByDescending(e => e.WorkingSetMb)
-                .Take(120)
+                .Take(500)
                 .ToList();
 
             if (filtered.Count == 0)
@@ -713,6 +1104,7 @@ namespace ZeroState.UI
             PageSafety.Visibility = tag == "Safety" ? Visibility.Visible : Visibility.Collapsed;
             PageSettings.Visibility = tag == "Settings" ? Visibility.Visible : Visibility.Collapsed;
             Scroller.ScrollToTop();
+            if (tag == "Home") _ = PollLiveTelemetryAsync();
         }
 
         private void Min_Click(object s, RoutedEventArgs e) => WindowState = WindowState.Minimized;
@@ -742,19 +1134,35 @@ namespace ZeroState.UI
             var untracked = GetUntrackedDetectedGames();
             if (untracked.Count == 0) return;
 
-            foreach (var d in untracked)
-                await _client.AddManualExeAsync(d.Name, d.ExePath, _selectedTier, d.LauncherStubs);
+            TrackAllBtn.IsEnabled = false;
+            AnalyzeBanner.Visibility = Visibility.Visible;
+            try
+            {
+                int idx = 0;
+                foreach (var d in untracked)
+                {
+                    idx++;
+                    AnalyzeBannerText.Text = $"[{idx}/{untracked.Count}] Deep-analyzing '{d.Name}' (crawling install tree, PE imports, signers, services & kernel anti-cheat drivers)…";
+                    await _client.AddManualExeAsync(d.Name, d.ExePath, _selectedTier, d.LauncherStubs);
+                }
 
-            _profiles = await _client.GetProfilesAsync();
-            RenderGames();
-            Toast($"Now tracking {untracked.Count} installed game{(untracked.Count == 1 ? "" : "s")} automatically.");
+                _profiles = await _client.GetProfilesAsync();
+                RenderGames();
+                await RefreshAuditAsync(silent: true);
+                Toast($"Deep-analyzed & shielded {untracked.Count} installed game{(untracked.Count == 1 ? "" : "s")}.");
+            }
+            finally
+            {
+                AnalyzeBanner.Visibility = Visibility.Collapsed;
+                TrackAllBtn.IsEnabled = true;
+            }
         }
 
         private async void RescanGames_Click(object s, RoutedEventArgs e)
         {
             _detectedGames = await Task.Run(SystemScanner.DiscoverInstalledGames);
             RenderGames();
-            Toast($"Found {_detectedGames.Count} installed game{(_detectedGames.Count == 1 ? "" : "s")} across Steam, Epic & Riot.");
+            Toast($"Found {_detectedGames.Count} installed game{(_detectedGames.Count == 1 ? "" : "s")} across Steam, Battle.net, Epic, Riot, Xbox, EA & Ubisoft.");
         }
 
         private void BrowseExe_Click(object s, RoutedEventArgs e)
@@ -789,11 +1197,21 @@ namespace ZeroState.UI
                 .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
                 .ToList();
 
-            var msg = await _client.AddManualExeAsync(name, path, _selectedTier, stubs);
-            ManualAddCard.Visibility = Visibility.Collapsed;
-            _profiles = await _client.GetProfilesAsync();
-            RenderGames();
-            Toast(msg);
+            AnalyzeBanner.Visibility = Visibility.Visible;
+            AnalyzeBannerText.Text = $"Deep-analyzing '{name}' (7-phase genome scan: binaries, PE imports, Authenticode signers, services & drivers)…";
+            try
+            {
+                var msg = await _client.AddManualExeAsync(name, path, _selectedTier, stubs);
+                ManualAddCard.Visibility = Visibility.Collapsed;
+                _profiles = await _client.GetProfilesAsync();
+                RenderGames();
+                await RefreshAuditAsync(silent: true);
+                Toast(msg);
+            }
+            finally
+            {
+                AnalyzeBanner.Visibility = Visibility.Collapsed;
+            }
         }
 
         private async void AddFolder_Click(object s, RoutedEventArgs e)
@@ -829,6 +1247,7 @@ namespace ZeroState.UI
                 _winState = await Task.Run(SystemScanner.ReadWindowsOptimizerState);
 
                 await PollStatusAndAutoExitAsync();
+                await PollLiveTelemetryAsync();
                 UpdateProcessCardHeadline();
                 RenderHero();
                 RenderOptimizer();
@@ -970,14 +1389,88 @@ namespace ZeroState.UI
             Toast(on ? "Native tray shield enabled at Windows sign-in (0.0% idle CPU)." : "Auto-start disabled.");
         }
 
+        private void SetZeroResourceClose_Click(object s, RoutedEventArgs e)
+        {
+            bool on = SetZeroResourceClose.IsChecked == true;
+            Installer.SetZeroResourceClose(on);
+            Toast(on
+                ? "Zero-Resource Close enabled: closing this window will also stop ZeroStateCore & tray (0 processes)."
+                : "Standard Close enabled: closing this window exits UI to 0% while keeping ZeroStateCore ready for auto-detect.");
+        }
+
+        private async void ExitCompletely_Click(object s, RoutedEventArgs e) => await ExecuteZeroResourceExitAsync();
+
+        private async Task ExecuteZeroResourceExitAsync()
+        {
+            if (_exitingCompletely) return;
+            _exitingCompletely = true;
+
+            _statusTimer.Stop();
+            _telemetryTimer.Stop();
+            BgWaves.StopRendering();
+            HeroLogo.StopRendering();
+            SideLogo.StopRendering();
+
+            try
+            {
+                ExitZeroBtn.IsEnabled = false;
+                ExitZeroBtn.Content = "Stopping all (0%)…";
+            }
+            catch { }
+
+            // 1. Cleanly stop ZeroStateCore Windows Service (restores paused services/sessions & stops ETW)
+            try { await _client.ShutdownServiceAsync(); } catch { }
+
+            // 2. Gracefully destroy native tray window so NIM_DELETE clears taskbar icon immediately
+            await Task.Run(Installer.StopTrayShieldGracefully);
+
+            // 3. Exit Dashboard UI completely — 0 ZeroState* processes, 0.0 MB RAM, 0.0% CPU!
+            Environment.Exit(0);
+        }
+
+        internal void ShutdownUiOnlyImmediate()
+        {
+            _exitingCompletely = true;
+            _statusTimer.Stop();
+            _telemetryTimer.Stop();
+            BgWaves.StopRendering();
+            HeroLogo.StopRendering();
+            SideLogo.StopRendering();
+        }
+
+        private async void Window_Closing(object? sender, System.ComponentModel.CancelEventArgs e)
+        {
+            if (_exitingCompletely) return;
+
+            _statusTimer.Stop();
+            _telemetryTimer.Stop();
+            BgWaves.StopRendering();
+            HeroLogo.StopRendering();
+            SideLogo.StopRendering();
+
+            if (Installer.IsZeroResourceCloseEnabled())
+            {
+                e.Cancel = true;
+                await ExecuteZeroResourceExitAsync();
+            }
+        }
+
         private async void CorePill_Click(object s, MouseButtonEventArgs e) => await RestartServiceInteractiveAsync();
         private async void RestartService_Click(object s, RoutedEventArgs e) => await RestartServiceInteractiveAsync();
 
         private async Task RestartServiceInteractiveAsync()
         {
             Toast("Starting ZeroStateCore Windows Service…");
-            int code = await Elevation.RunAdminActionAsync("restart-service");
+
+            // First attempt UAC-free direct start (enabled by our Interactive User RP/WP service SDDL).
+            bool startedDirect = await Task.Run(Installer.TryStartServiceDirect);
+            int code = startedDirect ? 0 : await Elevation.RunAdminActionAsync("restart-service");
             await Task.Delay(500);
+            if (code == 0 && SetAutoStart.IsChecked == true)
+            {
+                var core = Paths.FindCoreExe();
+                if (core != null) Installer.StartTrayShield(Path.GetDirectoryName(core)!);
+            }
             await PollStatusAndAutoExitAsync();
             Toast(code == 0 ? "ZeroStateCore Windows Service is running." : "Service action canceled or not yet installed.");
         }

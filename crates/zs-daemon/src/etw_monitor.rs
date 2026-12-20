@@ -8,18 +8,19 @@ use anyhow::{bail, Result};
 use std::ffi::OsStr;
 use std::os::windows::ffi::OsStrExt;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::OnceLock;
 use std::sync::mpsc::Sender;
+use std::sync::OnceLock;
 use tracing::{debug, info, warn};
 use windows::core::{GUID, PCWSTR, PWSTR};
 use windows::Win32::Foundation::{ERROR_ACCESS_DENIED, ERROR_SUCCESS, WIN32_ERROR};
+use windows::Win32::Storage::FileSystem::QueryDosDeviceW;
 use windows::Win32::System::Diagnostics::Etw::{
     CloseTrace, ControlTraceW, EnableTraceEx2, OpenTraceW, ProcessTrace, StartTraceW,
-    CONTROLTRACE_HANDLE, ENABLE_TRACE_PARAMETERS, EVENT_CONTROL_CODE_ENABLE_PROVIDER,
-    EVENT_RECORD, EVENT_TRACE_CONTROL_STOP, EVENT_TRACE_LOGFILEW, EVENT_TRACE_LOGFILEW_0,
-    EVENT_TRACE_LOGFILEW_1, EVENT_TRACE_PROPERTIES, EVENT_TRACE_REAL_TIME_MODE,
-    PROCESSTRACE_HANDLE, PROCESS_TRACE_MODE_EVENT_RECORD, PROCESS_TRACE_MODE_REAL_TIME,
-    TRACE_LEVEL_INFORMATION, WNODE_FLAG_TRACED_GUID,
+    CONTROLTRACE_HANDLE, ENABLE_TRACE_PARAMETERS, EVENT_CONTROL_CODE_ENABLE_PROVIDER, EVENT_RECORD,
+    EVENT_TRACE_CONTROL_STOP, EVENT_TRACE_LOGFILEW, EVENT_TRACE_LOGFILEW_0, EVENT_TRACE_LOGFILEW_1,
+    EVENT_TRACE_PROPERTIES, EVENT_TRACE_REAL_TIME_MODE, PROCESSTRACE_HANDLE,
+    PROCESS_TRACE_MODE_EVENT_RECORD, PROCESS_TRACE_MODE_REAL_TIME, TRACE_LEVEL_INFORMATION,
+    WNODE_FLAG_TRACED_GUID,
 };
 
 /// `Microsoft-Windows-Kernel-Process` provider GUID `{22FB2CD6-0E7B-422B-A0C7-2FAD1FD0E716}`.
@@ -214,11 +215,12 @@ unsafe extern "system" fn etw_event_record_callback(record: *mut EVENT_RECORD) {
         } else {
             rec.EventHeader.ProcessId
         };
-        let image_name = extract_utf16_image_name(data).unwrap_or_default();
-        if image_name.is_empty() {
+        let raw_image = extract_utf16_image_name(data).unwrap_or_default();
+        if raw_image.is_empty() {
             debug!(pid, "ETW ProcessStart had empty image name");
             return;
         }
+        let image_name = nt_device_path_to_win32(&raw_image);
         ProcessLifecycleEvent::Started {
             pid,
             parent_pid,
@@ -247,8 +249,8 @@ fn extract_utf16_image_name(data: &[u8]) -> Option<String> {
         }
         let slice = &data[start_offset..];
         let mut units = Vec::new();
-        for chunk in slice.chunks_exact(2) {
-            let u = u16::from_le_bytes([chunk[0], chunk[1]]);
+        for chunk in slice.as_chunks::<2>().0 {
+            let u = u16::from_le_bytes(*chunk);
             if u == 0 {
                 break;
             }
@@ -263,4 +265,41 @@ fn extract_utf16_image_name(data: &[u8]) -> Option<String> {
         }
     }
     None
+}
+
+static DOS_DEVICE_MAP: OnceLock<Vec<(String, String)>> = OnceLock::new();
+
+/// Convert kernel NT device paths (`\Device\HarddiskVolume3\...`) emitted by ETW
+/// into standard Win32 DOS paths (`C:\...`) for exact install-root matching.
+fn nt_device_path_to_win32(path: &str) -> String {
+    if !path.starts_with(r"\Device\") && !path.starts_with(r"\device\") {
+        return path.to_string();
+    }
+    let map = DOS_DEVICE_MAP.get_or_init(|| {
+        let mut pairs = Vec::new();
+        let mut target = vec![0u16; 512];
+        for drive in b'A'..=b'Z' {
+            let letter = format!("{}:", drive as char);
+            let mut wide: Vec<u16> = OsStr::new(&letter).encode_wide().collect();
+            wide.push(0);
+            let len = unsafe { QueryDosDeviceW(PCWSTR(wide.as_ptr()), Some(&mut target)) } as usize;
+            if len > 0 {
+                let end = target[..len].iter().position(|&c| c == 0).unwrap_or(len);
+                let dev = String::from_utf16_lossy(&target[..end]);
+                if !dev.is_empty() {
+                    pairs.push((dev.to_ascii_lowercase(), letter));
+                }
+            }
+        }
+        pairs.sort_by_key(|a| std::cmp::Reverse(a.0.len()));
+        pairs
+    });
+
+    let low = path.to_ascii_lowercase();
+    for (dev_prefix, drive_letter) in map {
+        if low.starts_with(dev_prefix) {
+            return format!("{}{}", drive_letter, &path[dev_prefix.len()..]);
+        }
+    }
+    path.to_string()
 }

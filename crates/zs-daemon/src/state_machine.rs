@@ -112,7 +112,11 @@ impl IsolationStateMachine {
 
         // Check if this child was spawned by a pending launcher stub (e.g., PlayRDR2.exe -> RDR2.exe).
         if let Some(stub) = self.pending_stubs.get(&parent_pid).cloned() {
-            if stub.expected_profile.exe_name.eq_ignore_ascii_case(&exe_lower) {
+            if stub
+                .expected_profile
+                .exe_name
+                .eq_ignore_ascii_case(&exe_lower)
+            {
                 info!(
                     pid,
                     parent_pid,
@@ -131,9 +135,12 @@ impl IsolationStateMachine {
 
         // Match against direct user profiles, launcher stubs, or watched game folders.
         match profiles.match_launched_process(image_name, &ruleset.folder_watch_ignored_exes) {
-            Some(TargetMatch::DirectProfile(profile)) => {
-                self.begin_arming(pid, image_name.to_string(), profile.display_name, profile.tier)
-            }
+            Some(TargetMatch::DirectProfile(profile)) => self.begin_arming(
+                pid,
+                image_name.to_string(),
+                profile.display_name,
+                profile.tier,
+            ),
             Some(TargetMatch::LauncherStub {
                 stub_exe,
                 expected_profile,
@@ -254,12 +261,20 @@ mod tests {
         assert_eq!(fsm.state(), DaemonState::Isolated);
 
         // 3. Stub exits — must NOT restore because real game PID 5100 is still running!
-        let act3 = fsm.on_process_event(&ProcessLifecycleEvent::Stopped { pid: 5000 }, &profiles, &rules);
+        let act3 = fsm.on_process_event(
+            &ProcessLifecycleEvent::Stopped { pid: 5000 },
+            &profiles,
+            &rules,
+        );
         assert!(matches!(act3, StateAction::None));
         assert_eq!(fsm.state(), DaemonState::Isolated);
 
         // 4. Real RDR2.exe exits — triggers RestoreSession immediately
-        let act4 = fsm.on_process_event(&ProcessLifecycleEvent::Stopped { pid: 5100 }, &profiles, &rules);
+        let act4 = fsm.on_process_event(
+            &ProcessLifecycleEvent::Stopped { pid: 5100 },
+            &profiles,
+            &rules,
+        );
         assert!(matches!(act4, StateAction::RestoreSession { .. }));
         assert_eq!(fsm.state(), DaemonState::Idle);
     }

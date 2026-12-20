@@ -59,15 +59,18 @@
             <RadioButton x:Name="NavSettings" Style="{StaticResource Nav}" GroupName="nav" Checked="Nav_Checked" Tag="Settings" Content="⚙   Settings"/>
           </StackPanel>
 
-          <!-- footer status + advanced switch -->
+          <!-- footer status + zero-resource exit + advanced switch -->
           <StackPanel Grid.Row="2">
             <Border x:Name="CorePill" CornerRadius="14" BorderThickness="1" BorderBrush="{StaticResource Line2}"
-                    Background="#FF080A0D" Padding="12,9" Margin="0,0,0,14" Cursor="Hand" MouseLeftButtonUp="CorePill_Click">
+                    Background="#FF080A0D" Padding="12,9" Margin="0,0,0,10" Cursor="Hand" MouseLeftButtonUp="CorePill_Click">
               <StackPanel Orientation="Horizontal">
                 <Ellipse x:Name="CoreDot" Width="8" Height="8" Fill="#FF444B57" Margin="0,0,10,0"/>
                 <TextBlock x:Name="CoreText" Text="Checking core…" FontSize="12.5" Foreground="{StaticResource Muted}"/>
               </StackPanel>
             </Border>
+            <Button x:Name="ExitZeroBtn" Style="{StaticResource Small}" Margin="0,0,0,14" HorizontalAlignment="Stretch"
+                    Content="⏻  Exit completely (0%)" Click="ExitCompletely_Click"
+                    ToolTip="Stops ZeroStateCore service, removes tray icon &amp; closes UI — literally 0 processes, 0 MB RAM, 0% CPU."/>
             <CheckBox x:Name="AdvancedSwitch" Style="{StaticResource Switch}" Click="Advanced_Click">
               <StackPanel>
                 <TextBlock Text="Advanced" FontSize="13" FontWeight="SemiBold"/>
@@ -109,6 +112,69 @@
                   </StackPanel>
                   <ui:ZeroLogoMark x:Name="HeroLogo" Grid.Column="1" Width="170" Height="170" Tile="False"/>
                 </Grid>
+              </Border>
+
+              <!-- Live Hardware Telemetry Deck (On-Demand ONLY while Home is visible — 0% when closed/minimized/in-game) -->
+              <Border Style="{StaticResource Card}" Margin="0,14,0,0" Padding="22,16">
+                <StackPanel>
+                  <Grid Margin="0,0,0,12">
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                      <TextBlock Style="{StaticResource Cap}" Margin="0" Text="LIVE HARDWARE TELEMETRY"/>
+                      <TextBlock x:Name="TelGpuModelBadge" Style="{StaticResource MonoT}" Foreground="{StaticResource Azure}" FontSize="11.5" Margin="14,0,0,0" VerticalAlignment="Center"/>
+                    </StackPanel>
+                    <TextBlock x:Name="TelSourceMeta" Style="{StaticResource MonoT}" FontSize="10.5" HorizontalAlignment="Right" VerticalAlignment="Center"
+                               Text="on-demand sensors · 0% when closed"/>
+                  </Grid>
+                  <UniformGrid Columns="4" Margin="-6,0,-6,0">
+                    <!-- CPU Live -->
+                    <Border Background="#FF0D1015" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="12" Padding="14,11" Margin="6,0">
+                      <StackPanel>
+                        <TextBlock Style="{StaticResource Cap}" FontSize="10" Margin="0,0,0,4" Text="CPU USAGE"/>
+                        <TextBlock x:Name="TelCpuMain" FontFamily="{StaticResource Mono}" FontSize="20" FontWeight="SemiBold" Text="—"/>
+                        <Grid Height="4" Margin="0,7,0,6" Background="#FF181E27">
+                          <Border x:Name="TelCpuFill" HorizontalAlignment="Left" Width="0" Background="{StaticResource Accent}" CornerRadius="2"/>
+                        </Grid>
+                        <TextBlock x:Name="TelCpuSub" Style="{StaticResource MutedT}" FontSize="11.5" Text="Reading sensors…"/>
+                      </StackPanel>
+                    </Border>
+
+                    <!-- RAM Live -->
+                    <Border Background="#FF0D1015" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="12" Padding="14,11" Margin="6,0">
+                      <StackPanel>
+                        <TextBlock Style="{StaticResource Cap}" FontSize="10" Margin="0,0,0,4" Text="RAM USAGE"/>
+                        <TextBlock x:Name="TelRamMain" FontFamily="{StaticResource Mono}" FontSize="20" FontWeight="SemiBold" Text="—"/>
+                        <Grid Height="4" Margin="0,7,0,6" Background="#FF181E27">
+                          <Border x:Name="TelRamFill" HorizontalAlignment="Left" Width="0" Background="{StaticResource Azure}" CornerRadius="2"/>
+                        </Grid>
+                        <TextBlock x:Name="TelRamSub" Style="{StaticResource MutedT}" FontSize="11.5" Text="Reading physical RAM…"/>
+                      </StackPanel>
+                    </Border>
+
+                    <!-- GPU Usage & Electricity (Watts) -->
+                    <Border Background="#FF0D1015" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="12" Padding="14,11" Margin="6,0">
+                      <StackPanel>
+                        <TextBlock Style="{StaticResource Cap}" FontSize="10" Margin="0,0,0,4" Text="GPU · USAGE &amp; POWER"/>
+                        <TextBlock x:Name="TelGpuMain" FontFamily="{StaticResource Mono}" FontSize="20" FontWeight="SemiBold" Foreground="{StaticResource Accent}" Text="—"/>
+                        <Grid Height="4" Margin="0,7,0,6" Background="#FF181E27">
+                          <Border x:Name="TelGpuFill" HorizontalAlignment="Left" Width="0" Background="{StaticResource Accent}" CornerRadius="2"/>
+                        </Grid>
+                        <TextBlock x:Name="TelGpuSub" Style="{StaticResource MutedT}" FontSize="11.5" Text="Probing GPU power &amp; temp…"/>
+                      </StackPanel>
+                    </Border>
+
+                    <!-- GPU VRAM Live -->
+                    <Border Background="#FF0D1015" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="12" Padding="14,11" Margin="6,0">
+                      <StackPanel>
+                        <TextBlock Style="{StaticResource Cap}" FontSize="10" Margin="0,0,0,4" Text="GPU VRAM"/>
+                        <TextBlock x:Name="TelVramMain" FontFamily="{StaticResource Mono}" FontSize="20" FontWeight="SemiBold" Foreground="{StaticResource Azure}" Text="—"/>
+                        <Grid Height="4" Margin="0,7,0,6" Background="#FF181E27">
+                          <Border x:Name="TelVramFill" HorizontalAlignment="Left" Width="0" Background="{StaticResource Azure}" CornerRadius="2"/>
+                        </Grid>
+                        <TextBlock x:Name="TelVramSub" Style="{StaticResource MutedT}" FontSize="11.5" Text="Probing dedicated VRAM…"/>
+                      </StackPanel>
+                    </Border>
+                  </UniformGrid>
+                </StackPanel>
               </Border>
 
               <!-- 3-Card Metric & Quick Action Row -->
@@ -169,16 +235,58 @@
                             <TextBlock Text="Recommended" FontSize="10.5" FontWeight="SemiBold" Foreground="{StaticResource Accent}"/>
                           </Border>
                         </StackPanel>
-                        <TextBlock Style="{StaticResource MutedT}" Margin="0,5,0,0" Text="Freezes background bloat + WFP update block + Wi-Fi/DWM/Timer tuning."/>
+                        <TextBlock Style="{StaticResource MutedT}" Margin="0,5,0,0" Text="Freezes safe desktop bloat + pauses bloat services + laptop thermal power governor. Anti-Cheat Hard-Safe (0 WFP blocks, 0 game handles)."/>
                       </StackPanel>
                     </RadioButton>
                     <RadioButton x:Name="TierBlackout" Style="{StaticResource Pick}" GroupName="tier" Margin="7,0,0,0" Tag="TotalBlackout" Checked="Tier_Checked">
                       <StackPanel>
                         <TextBlock Text="Total Blackout" FontWeight="SemiBold" FontSize="15"/>
-                        <TextBlock Style="{StaticResource MutedT}" Margin="0,5,0,0" Text="Everything in Aggressive + deadlock-safe Explorer shell suspension."/>
+                        <TextBlock Style="{StaticResource MutedT}" Margin="0,5,0,0" Text="Everything in Aggressive + deadlock-safe Explorer exit (auto-disabled under Anti-Cheat Hard-Safe)."/>
                       </StackPanel>
                     </RadioButton>
                   </UniformGrid>
+                </StackPanel>
+              </Border>
+
+              <!-- Last Match Proof-of-Work Telemetry Card (shown after a real isolated session) -->
+              <Border x:Name="LastSessionCard" Style="{StaticResource Card}" Margin="0,14,0,0" Visibility="Collapsed">
+                <StackPanel>
+                  <Grid Margin="0,0,0,10">
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                      <TextBlock Style="{StaticResource Cap}" Margin="0" Text="LAST MATCH TELEMETRY"/>
+                      <Border x:Name="SessionVerdictPill" CornerRadius="8" Padding="9,2" Margin="12,0,0,0" BorderThickness="1" VerticalAlignment="Center">
+                        <TextBlock x:Name="SessionVerdictText" FontSize="11" FontWeight="SemiBold"/>
+                      </Border>
+                    </StackPanel>
+                    <TextBlock x:Name="SessionMetaText" Style="{StaticResource MonoT}" HorizontalAlignment="Right" VerticalAlignment="Center"/>
+                  </Grid>
+                  <UniformGrid Columns="4" Margin="-5,0,-5,10">
+                    <Border Background="#FF0D1015" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="10" Padding="12,9" Margin="5">
+                      <StackPanel>
+                        <TextBlock Style="{StaticResource Cap}" FontSize="10" Margin="0,0,0,3" Text="RAM / VRAM FREED"/>
+                        <TextBlock x:Name="SessMemMetric" FontFamily="{StaticResource Mono}" FontSize="14" FontWeight="SemiBold" Foreground="{StaticResource Accent}"/>
+                      </StackPanel>
+                    </Border>
+                    <Border Background="#FF0D1015" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="10" Padding="12,9" Margin="5">
+                      <StackPanel>
+                        <TextBlock Style="{StaticResource Cap}" FontSize="10" Margin="0,0,0,3" Text="BG CPU (BEFORE → MATCH)"/>
+                        <TextBlock x:Name="SessCpuMetric" FontFamily="{StaticResource Mono}" FontSize="14" FontWeight="SemiBold" Foreground="{StaticResource Azure}"/>
+                      </StackPanel>
+                    </Border>
+                    <Border Background="#FF0D1015" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="10" Padding="12,9" Margin="5">
+                      <StackPanel>
+                        <TextBlock Style="{StaticResource Cap}" FontSize="10" Margin="0,0,0,3" Text="FAULTS/S · PURGES"/>
+                        <TextBlock x:Name="SessFaultMetric" FontFamily="{StaticResource Mono}" FontSize="14" FontWeight="SemiBold"/>
+                      </StackPanel>
+                    </Border>
+                    <Border Background="#FF0D1015" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="10" Padding="12,9" Margin="5">
+                      <StackPanel>
+                        <TextBlock Style="{StaticResource Cap}" FontSize="10" Margin="0,0,0,3" Text="TIMER · THERMALS"/>
+                        <TextBlock x:Name="SessTimerMetric" FontFamily="{StaticResource Mono}" FontSize="14" FontWeight="SemiBold"/>
+                      </StackPanel>
+                    </Border>
+                  </UniformGrid>
+                  <StackPanel x:Name="SessionAdviceList"/>
                 </StackPanel>
               </Border>
 
@@ -190,7 +298,8 @@
                 </Grid.ColumnDefinitions>
                 <Border Style="{StaticResource Card}">
                   <StackPanel>
-                    <TextBlock Style="{StaticResource Cap}" Text="FOR THIS MACHINE"/>
+                    <TextBlock Style="{StaticResource Cap}" Text="PC GAMING HEALTH CHECK &amp; RECOMMENDATIONS"/>
+                    <WrapPanel x:Name="HealthCheckPills" Margin="0,0,0,12"/>
                     <StackPanel x:Name="MachineTips"/>
                   </StackPanel>
                 </Border>
@@ -252,14 +361,22 @@
                 </StackPanel>
               </Border>
 
+              <!-- Deep Game Genome Analyzer Live Progress Banner -->
+              <Border x:Name="AnalyzeBanner" Style="{StaticResource Card}" Margin="0,14,0,0" BorderBrush="{StaticResource Accent}" Visibility="Collapsed">
+                <StackPanel>
+                  <TextBlock Style="{StaticResource Cap}" Foreground="{StaticResource Accent}" Text="7-PHASE DEEP GAME GENOME ANALYZER RUNNING…"/>
+                  <TextBlock x:Name="AnalyzeBannerText" Style="{StaticResource MutedT}" Text="Crawling full install directory, parsing PE32/PE32+ import tables, verifying Authenticode signers, cross-referencing Windows services &amp; kernel anti-cheat drivers…"/>
+                </StackPanel>
+              </Border>
+
               <!-- Tracked Games List -->
-              <TextBlock Style="{StaticResource Cap}" Text="TRACKED PROFILES" Margin="4,20,0,10"/>
+              <TextBlock Style="{StaticResource Cap}" Text="TRACKED PROFILES &amp; GAME GENOME SHIELDS" Margin="4,20,0,10"/>
               <StackPanel x:Name="GamesList"/>
 
               <!-- Live Detected Installed Games on This PC -->
               <StackPanel x:Name="DetectedGamesSection" Visibility="Collapsed">
                 <Grid Margin="4,22,0,10">
-                  <TextBlock Style="{StaticResource Cap}" Margin="0" Text="INSTALLED ON THIS PC (STEAM · EPIC · RIOT)"/>
+                  <TextBlock Style="{StaticResource Cap}" Margin="0" Text="INSTALLED ON THIS PC (STEAM · BATTLE.NET · EPIC · RIOT · XBOX · EA · UBISOFT)"/>
                   <Button Style="{StaticResource Small}" HorizontalAlignment="Right" Content="Rescan drives" Click="RescanGames_Click"/>
                 </Grid>
                 <StackPanel x:Name="DetectedGamesList"/>
@@ -363,7 +480,7 @@
                     <TextBlock Style="{StaticResource Cap}" Text="5-STAGE SAFETY ENGINE"/>
                     <TextBlock x:Name="SafetyTitle" Style="{StaticResource H1}" FontSize="28" Text="Ready to audit your system"/>
                     <TextBlock x:Name="SafetySub" Style="{StaticResource MutedT}" Margin="0,6,0,0"
-                               Text="100% read-only dry-run verifying Authenticode signatures, PPL protection, anti-cheat immunity, and reclaimable RAM."/>
+                               Text="100% read-only dry-run verifying Authenticode signatures, PPL protection, anti-cheat immunity, and thermal/fan-control tool protection (ThrottleStop, Afterburner, RTSS, FrameForge, FanControl)."/>
                   </StackPanel>
                   <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
                     <Button Style="{StaticResource Ghost}" Content="Restore" Click="EmergencyRestore_Click" Margin="0,0,10,0"/>
@@ -371,6 +488,14 @@
                     <Button Style="{StaticResource Primary}" Content="Clean now" Click="CleanNow_Click"/>
                   </StackPanel>
                 </Grid>
+              </Border>
+
+              <!-- Anti-Cheat Hard-Safe Live Status Banner -->
+              <Border x:Name="HardSafeBanner" Style="{StaticResource Card}" Margin="0,14,0,0" BorderBrush="{StaticResource Accent}" Visibility="Collapsed">
+                <StackPanel>
+                  <TextBlock x:Name="HardSafeTitle" Style="{StaticResource Cap}" Foreground="{StaticResource Accent}" Text="ANTI-CHEAT HARD-SAFE SHIELD ACTIVE"/>
+                  <TextBlock x:Name="HardSafeBody" Style="{StaticResource MutedT}" Text="Zero OpenProcess handles on games/anti-cheats · Zero SeDebugPrivilege · Zero global memory strip · Zero WFP blocks · Zero Call of Duty file access."/>
+                </StackPanel>
               </Border>
 
               <Grid Margin="0,16,0,12">
@@ -382,14 +507,22 @@
                 </StackPanel>
                 <Grid Width="280" HorizontalAlignment="Right">
                   <TextBox x:Name="AuditSearch" TextChanged="AuditSearch_Changed"/>
-                  <TextBlock x:Name="AuditSearchHint" Text="Search process, signer, or reason…" Style="{StaticResource MonoT}"
+                  <TextBlock x:Name="AuditSearchHint" Text="Search process, game shield, or reason…" Style="{StaticResource MonoT}"
                              Margin="12,0,0,0" VerticalAlignment="Center" IsHitTestVisible="False" Opacity="0.65"/>
                 </Grid>
               </Grid>
 
+              <!-- Immutable Static Game & Anti-Cheat Shields (ALWAYS visible even when games are closed!) -->
+              <Border x:Name="StaticShieldsCard" Style="{StaticResource Card}" Padding="16,12" Margin="0,0,0,14" Visibility="Collapsed">
+                <StackPanel>
+                  <TextBlock x:Name="StaticShieldsHeader" Style="{StaticResource Cap}" Foreground="{StaticResource Accent}" Text="IMMUTABLE GAME &amp; ANTI-CHEAT SHIELDS (ALWAYS PROTECTED — EVEN WHEN CLOSED)"/>
+                  <StackPanel x:Name="StaticShieldRows"/>
+                </StackPanel>
+              </Border>
+
               <Border Style="{StaticResource Card}" Padding="14,10">
                 <StackPanel x:Name="AuditRows">
-                  <TextBlock Style="{StaticResource MutedT}" Margin="8" Text="Running 5-stage read-only process audit…"/>
+                  <TextBlock Style="{StaticResource MutedT}" Margin="8" Text="Running Zero-Handle 5-stage read-only process audit…"/>
                 </StackPanel>
               </Border>
             </StackPanel>
@@ -405,10 +538,17 @@
                     </StackPanel>
                   </CheckBox>
                   <Border Height="1" Background="{StaticResource Line}"/>
+                  <CheckBox x:Name="SetZeroResourceClose" Style="{StaticResource Switch}" Margin="0,12" Click="SetZeroResourceClose_Click">
+                    <StackPanel>
+                      <TextBlock Text="True Zero-Resource Exit on window close (0% RAM / 0% CPU)" FontWeight="SemiBold"/>
+                      <TextBlock Style="{StaticResource MutedT}" Text="When enabled, closing this window also stops ZeroStateCore service &amp; tray so zero ZeroState processes stay running."/>
+                    </StackPanel>
+                  </CheckBox>
+                  <Border Height="1" Background="{StaticResource Line}"/>
                   <Grid Margin="0,14">
                     <StackPanel Margin="0,0,180,0">
                       <TextBlock Text="ZeroStateCore Windows Service" FontWeight="SemiBold"/>
-                      <TextBlock x:Name="ServiceDetailText" Style="{StaticResource MutedT}" Text="Runs under NT AUTHORITY\SYSTEM for automatic ETW game detection and dynamic WFP network shielding."/>
+                      <TextBlock x:Name="ServiceDetailText" Style="{StaticResource MutedT}" Text="Runs ZeroStateCore under NT AUTHORITY\SYSTEM (zero SeDebugPrivilege, zero WFP blocking) for ETW game detection and 7-Phase Game Genome Analysis."/>
                     </StackPanel>
                     <Button x:Name="ServiceToggleBtn" Style="{StaticResource Small}" HorizontalAlignment="Right" VerticalAlignment="Center" Content="Start / Restart service" Click="RestartService_Click"/>
                   </Grid>
@@ -446,6 +586,7 @@
                 <Button Style="{StaticResource Ghost}" Margin="0,0,10,10" Content="Open the guide" Click="Guide_Click"/>
                 <Button Style="{StaticResource Ghost}" Margin="0,0,10,10" Content="Open ProgramData folder" Click="OpenData_Click"/>
                 <Button Style="{StaticResource Ghost}" Margin="0,0,10,10" Content="Emergency restore" Click="EmergencyRestore_Click"/>
+                <Button Style="{StaticResource Ghost}" Margin="0,0,10,10" Content="⏻ Exit completely (0%)" Click="ExitCompletely_Click"/>
                 <Button Style="{StaticResource Ghost}" Margin="0,0,10,10" Content="Uninstall ZeroState" Click="Uninstall_Click"/>
               </WrapPanel>
 

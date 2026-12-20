@@ -61,11 +61,7 @@ unsafe extern "system" fn service_main(_argc: u32, _argv: *mut PWSTR) {
 
     // SAFETY: Registering SCM control handler for `ZeroStateDaemon`.
     let Ok(handle) = (unsafe {
-        RegisterServiceCtrlHandlerExW(
-            PCWSTR(name_w.as_ptr()),
-            Some(service_ctrl_handler),
-            None,
-        )
+        RegisterServiceCtrlHandlerExW(PCWSTR(name_w.as_ptr()), Some(service_ctrl_handler), None)
     }) else {
         return;
     };

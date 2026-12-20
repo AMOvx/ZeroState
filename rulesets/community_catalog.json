@@ -1,6 +1,6 @@
 {
-  "schema_version": 2,
-  "description": "Curated catalog of workloads, VRAM-heavy apps, safe-to-freeze apps, stateless bloat helpers safe to terminate cleanly, and non-essential Windows/vendor services (exact or prefix*) safe to pause & restore.",
+  "schema_version": 3,
+  "description": "Curated catalog of workloads, VRAM-heavy apps, safe-to-freeze apps, stateless bloat helpers safe to terminate cleanly, and non-essential Windows/vendor services safe to pause & restore (strictly excluding security, TPM/HVCI virtualization, time sync, and anti-cheat services).",
   "known_workloads": [
     {
       "name": "Red Dead Redemption 2",
@@ -51,7 +51,7 @@
       "name": "Call of Duty",
       "category": "Esports",
       "exe_names": ["cod.exe"],
-      "launcher_stubs": ["codlauncher.exe", "battle.net.exe"],
+      "launcher_stubs": ["bootstrapper.exe", "codlauncher.exe"],
       "recommended_tier": "Aggressive",
       "recommended_laptop_power": "LaptopEsportsUnparked",
       "config_path_template": null
@@ -117,9 +117,14 @@
       "notes": "Browser GPU/WebRender process holds VRAM"
     },
     {
+      "exe_name": "thorium.exe",
+      "reclaim_strategy": "OptionalSessionHibernate",
+      "notes": "Chromium browser GPU process holds VRAM"
+    },
+    {
       "exe_name": "steamwebhelper.exe",
       "reclaim_strategy": "ThrottleAndTrim",
-      "notes": "Chromium-based Steam overlay UI; throttle/trim safely without killing Steam heartbeat"
+      "notes": "Chromium-based Steam UI; only trimmed outside Anti-Cheat Hard-Safe mode"
     }
   ],
   "safe_to_freeze_userspace": [
@@ -141,8 +146,6 @@
     "phoneexperiencehost.exe",
     "widgets.exe",
     "widgetservice.exe",
-    "edgewebview2.exe",
-    "msedgewebview2.exe",
     "searchapp.exe",
     "searchhost.exe",
     "crossdeviceresume.exe",
@@ -171,18 +174,19 @@
     "steelseriesgg.exe",
     "overwolf.exe",
     "overwolfbrowser.exe",
-    "nvidia overlay.exe",
-    "nvsphelper64.exe",
-    "encoderserver.exe",
     "everything.exe",
     "applemobiledeviceservice.exe",
-    "cowork-svc.exe"
+    "cowork-svc.exe",
+    "postgres.exe",
+    "pg_ctl.exe",
+    "telegram.exe",
+    "motrix.exe",
+    "utorrent.exe",
+    "idman.exe"
   ],
   "safe_to_terminate_stateless": [
     "widgets.exe",
     "widgetservice.exe",
-    "msedgewebview2.exe",
-    "edgewebview2.exe",
     "searchhost.exe",
     "searchapp.exe",
     "crossdeviceresume.exe",
@@ -193,9 +197,6 @@
     "phoneexperiencehost.exe",
     "yourphone.exe",
     "cortana.exe",
-    "gamebar.exe",
-    "gamebarftserver.exe",
-    "gamebarpresencewriter.exe",
     "razerappengine.exe",
     "rzappmanager.exe",
     "rzbtlemanager.exe",
@@ -229,9 +230,6 @@
     "thunderboltservice.exe",
     "oneapp.igcc.winservice.exe",
     "igfxem.exe",
-    "nvidia overlay.exe",
-    "nvsphelper64.exe",
-    "encoderserver.exe",
     "officeclicktorun.exe",
     "applemobiledeviceservice.exe",
     "cowork-svc.exe",
@@ -247,8 +245,6 @@
     "lghub_agent.exe",
     "nzxt cam.exe",
     "steelseriesgg.exe",
-    "defenderaiplatformhost.exe",
-    "defendersessionhelper.exe",
     "helperservice.exe",
     "idmintegrator64.exe"
   ],
@@ -285,16 +281,9 @@
     "WSAIFabricSvc",
     "FrameServer",
     "QWAVE",
-    "webthreatdefsvc",
-    "W32Time",
-    "PolicyAgent",
-    "NgcCtnrSvc",
     "DsSvc",
     "SharedAccess",
     "WFDSConMgrSvc",
-    "HvHost",
-    "vmcompute",
-    "WSLService",
     "CDPSvc",
     "WpnService",
     "WpnUserService_*",
@@ -305,7 +294,6 @@
     "PimIndexMaintenanceSvc_*",
     "UnistoreSvc_*",
     "UserDataSvc_*",
-    "webthreatdefusersvc_*",
     "DSAService",
     "DSAUpdateService",
     "IntelCollectorService",

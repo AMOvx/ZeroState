@@ -54,24 +54,23 @@ fn load_wlan_api() -> Option<&'static WlanApi> {
             // SAFETY: Dynamically loading official Windows `wlanapi.dll` (absent on headless/no-WiFi servers).
             let hmod = unsafe { LoadLibraryA(PCSTR(c"wlanapi.dll".as_ptr().cast())) }.ok()?;
             // SAFETY: Function signatures match official Microsoft `wlanapi.h`.
+            type FarProc = unsafe extern "system" fn() -> isize;
             unsafe {
                 Some(WlanApi {
-                    open_handle: std::mem::transmute::<_, WlanOpenHandleFn>(GetProcAddress(
+                    open_handle: std::mem::transmute::<FarProc, WlanOpenHandleFn>(GetProcAddress(
                         hmod,
                         PCSTR(c"WlanOpenHandle".as_ptr().cast()),
                     )?),
-                    close_handle: std::mem::transmute::<_, WlanCloseHandleFn>(GetProcAddress(
-                        hmod,
-                        PCSTR(c"WlanCloseHandle".as_ptr().cast()),
-                    )?),
-                    enum_interfaces: std::mem::transmute::<_, WlanEnumInterfacesFn>(
+                    close_handle: std::mem::transmute::<FarProc, WlanCloseHandleFn>(
+                        GetProcAddress(hmod, PCSTR(c"WlanCloseHandle".as_ptr().cast()))?,
+                    ),
+                    enum_interfaces: std::mem::transmute::<FarProc, WlanEnumInterfacesFn>(
                         GetProcAddress(hmod, PCSTR(c"WlanEnumInterfaces".as_ptr().cast()))?,
                     ),
-                    set_interface: std::mem::transmute::<_, WlanSetInterfaceFn>(GetProcAddress(
-                        hmod,
-                        PCSTR(c"WlanSetInterface".as_ptr().cast()),
-                    )?),
-                    free_memory: std::mem::transmute::<_, WlanFreeMemoryFn>(GetProcAddress(
+                    set_interface: std::mem::transmute::<FarProc, WlanSetInterfaceFn>(
+                        GetProcAddress(hmod, PCSTR(c"WlanSetInterface".as_ptr().cast()))?,
+                    ),
+                    free_memory: std::mem::transmute::<FarProc, WlanFreeMemoryFn>(GetProcAddress(
                         hmod,
                         PCSTR(c"WlanFreeMemory".as_ptr().cast()),
                     )?),

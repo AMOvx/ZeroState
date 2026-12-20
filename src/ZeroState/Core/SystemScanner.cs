@@ -5,6 +5,7 @@ using System.Linq;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using System.Xml.Linq;
 using Microsoft.Win32;
 
 namespace ZeroState.Core
@@ -32,9 +33,8 @@ namespace ZeroState.Core
     }
 
     /// <summary>
-    /// Live scanner reading actual installed games from Steam, Epic Games, Riot, and Local AI
-    /// plus real Windows Registry state for Game DVR, Game Mode, HAGS, and DirectX GPU preferences.
-    /// Zero dummy/hardcoded entries.
+    /// Live multi-store game scanner reading real installed games from Steam, Battle.net, Epic Games,
+    /// Riot, Xbox / Game Pass, EA App, Ubisoft Connect, and Local AI — strictly read-only.
     /// </summary>
     public static class SystemScanner
     {
@@ -50,16 +50,18 @@ namespace ZeroState.Core
         private static readonly string[] IgnoredExeFragments =
         {
             "unins", "vcredist", "vc_redist", "dxsetup", "crash", "prereq", "redist",
-            "setup", "installer", "cleanup", "updater", "patcher", "helper",
+            "setup", "installer", "cleanup", "cleaner", "updater", "patcher", "helper",
             "easyanticheat", "battleye", "beservice", "report", "benchmark_tool",
             "dotnet", "ndp4", "physx", "openal", "oalinst", "webview", "cef",
-            "activation", "diagnostics", "configtool", "editor", "sdk", "server"
+            "activation", "diagnostics", "configtool", "editor", "sdk", "server",
+            "brokerservice", "brokerinstaller", "attestation", "ccsdownloader", "bootstrapper"
         };
 
         private static readonly string[] LauncherStubNames =
         {
             "launcher.exe", "playrdr2.exe", "playgtav.exe", "redprelauncher.exe",
-            "start_protected_game.exe", "codlauncher.exe", "fortnitelauncher.exe"
+            "start_protected_game.exe", "codlauncher.exe", "bootstrapper.exe",
+            "fortnitelauncher.exe", "gamelaunchhelper.exe"
         };
 
         public static List<DetectedGame> DiscoverInstalledGames()
@@ -74,12 +76,214 @@ namespace ZeroState.Core
                     found.Add(g);
             }
 
-            foreach (var g in ScanEpicGames()) AddUnique(g);
             foreach (var g in ScanSteamGames()) AddUnique(g);
+            foreach (var g in ScanBattleNetGames()) AddUnique(g);
+            foreach (var g in ScanEpicGames()) AddUnique(g);
             foreach (var g in ScanRiotGames()) AddUnique(g);
+            foreach (var g in ScanXboxGames()) AddUnique(g);
+            foreach (var g in ScanEaGames()) AddUnique(g);
+            foreach (var g in ScanUbisoftGames()) AddUnique(g);
             foreach (var g in ScanLocalAi()) AddUnique(g);
 
             return found.OrderBy(g => g.Name, StringComparer.OrdinalIgnoreCase).ToList();
+        }
+
+        private static IEnumerable<DetectedGame> ScanBattleNetGames()
+        {
+            var dirs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+            // 1. Parse C:\ProgramData\Battle.net\Agent\product.db for installed directory paths (strictly read-only bytes scan)
+            var productDb = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
+                "Battle.net", "Agent", "product.db");
+            if (File.Exists(productDb))
+            {
+                try
+                {
+                    var bytes = File.ReadAllBytes(productDb);
+                    var ascii = Encoding.UTF8.GetString(bytes);
+                    foreach (Match m in Regex.Matches(ascii, @"[A-Za-z]:[/\\][^\x00-\x1F""<>|\*\?]{3,180}"))
+                    {
+                        var candidate = m.Value.Replace('/', Path.DirectorySeparatorChar).TrimEnd('\\', ' ');
+                        if (Directory.Exists(candidate) && !candidate.Contains(@"\Battle.net", StringComparison.OrdinalIgnoreCase))
+                            dirs.Add(candidate);
+                    }
+                }
+                catch { }
+            }
+
+            // 2. Check Blizzard / Activision Uninstall registry keys
+            var uninstallRoots = new[]
+            {
+                (Registry.LocalMachine, @"SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall"),
+                (Registry.LocalMachine, @"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall")
+            };
+            foreach (var (hive, sub) in uninstallRoots)
+            {
+                try
+                {
+                    using var k = hive.OpenSubKey(sub);
+                    if (k == null) continue;
+                    foreach (var name in k.GetSubKeyNames())
+                    {
+                        using var sk = k.OpenSubKey(name);
+                        var pub = sk?.GetValue("Publisher") as string ?? "";
+                        var disp = sk?.GetValue("DisplayName") as string ?? "";
+                        var loc = sk?.GetValue("InstallLocation") as string ?? "";
+                        if (string.IsNullOrWhiteSpace(loc) || !Directory.Exists(loc)) continue;
+                        if ((pub.Contains("Blizzard", StringComparison.OrdinalIgnoreCase)
+                             || pub.Contains("Activision", StringComparison.OrdinalIgnoreCase))
+                            && !disp.Equals("Battle.net", StringComparison.OrdinalIgnoreCase))
+                        {
+                            dirs.Add(loc);
+                        }
+                    }
+                }
+                catch { }
+            }
+
+            foreach (var dir in dirs)
+            {
+                var gameName = Path.GetFileName(dir.TrimEnd('\\'));
+                if (string.IsNullOrWhiteSpace(gameName)) continue;
+                var exe = PickPrimaryExecutable(dir, gameName, maxDepth: 3);
+                if (exe != null)
+                {
+                    var stubs = FindLauncherStubs(dir, exe);
+                    yield return new DetectedGame
+                    {
+                        Name = CleanDisplayName(gameName),
+                        ExePath = exe,
+                        Store = "Battle.net",
+                        LauncherStubs = stubs
+                    };
+                }
+            }
+        }
+
+        private static IEnumerable<DetectedGame> ScanXboxGames()
+        {
+            foreach (var drive in DriveInfo.GetDrives().Where(d => d.IsReady && d.DriveType == DriveType.Fixed))
+            {
+                var xboxRoot = Path.Combine(drive.RootDirectory.FullName, "XboxGames");
+                if (!Directory.Exists(xboxRoot)) continue;
+
+                IEnumerable<string> subDirs;
+                try { subDirs = Directory.EnumerateDirectories(xboxRoot); }
+                catch { continue; }
+
+                foreach (var gameDir in subDirs)
+                {
+                    DetectedGame? found = null;
+                    try
+                    {
+                        var contentDir = Directory.Exists(Path.Combine(gameDir, "Content"))
+                            ? Path.Combine(gameDir, "Content")
+                            : gameDir;
+                        var manifestPath = Path.Combine(contentDir, "AppxManifest.xml");
+                        if (!File.Exists(manifestPath)) continue;
+
+                        var doc = XDocument.Load(manifestPath);
+                        var displayName = doc.Descendants().FirstOrDefault(e => e.Name.LocalName == "DisplayName")?.Value?.Trim();
+                        if (string.IsNullOrWhiteSpace(displayName) || displayName.StartsWith("ms-resource:", StringComparison.OrdinalIgnoreCase))
+                            displayName = Path.GetFileName(gameDir);
+
+                        var appExec = doc.Descendants().FirstOrDefault(e => e.Name.LocalName == "Application")?.Attribute("Executable")?.Value?.Trim();
+                        string? exePath = null;
+                        if (!string.IsNullOrWhiteSpace(appExec))
+                        {
+                            var cand = Path.GetFullPath(Path.Combine(contentDir, appExec.Replace('/', Path.DirectorySeparatorChar)));
+                            if (File.Exists(cand) && !Path.GetFileName(cand).Equals("gamelaunchhelper.exe", StringComparison.OrdinalIgnoreCase))
+                                exePath = cand;
+                        }
+                        exePath ??= PickPrimaryExecutable(contentDir, displayName, maxDepth: 3);
+                        if (exePath != null)
+                        {
+                            var stubs = FindLauncherStubs(contentDir, exePath);
+                            found = new DetectedGame
+                            {
+                                Name = CleanDisplayName(displayName),
+                                ExePath = exePath,
+                                Store = "Xbox",
+                                LauncherStubs = stubs
+                            };
+                        }
+                    }
+                    catch { }
+                    if (found != null) yield return found;
+                }
+            }
+        }
+
+        private static IEnumerable<DetectedGame> ScanEaGames()
+        {
+            var keys = new[] { @"SOFTWARE\EA Games", @"SOFTWARE\WOW6432Node\EA Games" };
+            foreach (var keyPath in keys)
+            {
+                RegistryKey? root = null;
+                try { root = Registry.LocalMachine.OpenSubKey(keyPath); } catch { }
+                if (root == null) continue;
+                using (root)
+                {
+                    foreach (var subName in root.GetSubKeyNames())
+                    {
+                        DetectedGame? g = null;
+                        try
+                        {
+                            using var sk = root.OpenSubKey(subName);
+                            var dir = sk?.GetValue("Install Dir") as string;
+                            if (string.IsNullOrWhiteSpace(dir) || !Directory.Exists(dir)) continue;
+                            var exe = PickPrimaryExecutable(dir, subName, maxDepth: 3);
+                            if (exe != null)
+                            {
+                                g = new DetectedGame
+                                {
+                                    Name = CleanDisplayName(subName),
+                                    ExePath = exe,
+                                    Store = "EA App",
+                                    LauncherStubs = FindLauncherStubs(dir, exe)
+                                };
+                            }
+                        }
+                        catch { }
+                        if (g != null) yield return g;
+                    }
+                }
+            }
+        }
+
+        private static IEnumerable<DetectedGame> ScanUbisoftGames()
+        {
+            RegistryKey? root = null;
+            try { root = Registry.LocalMachine.OpenSubKey(@"SOFTWARE\WOW6432Node\Ubisoft\Launcher\Installs"); } catch { }
+            if (root == null) yield break;
+            using (root)
+            {
+                foreach (var subName in root.GetSubKeyNames())
+                {
+                    DetectedGame? g = null;
+                    try
+                    {
+                        using var sk = root.OpenSubKey(subName);
+                        var dir = (sk?.GetValue("InstallDir") as string)?.Replace('/', Path.DirectorySeparatorChar).TrimEnd('\\');
+                        if (string.IsNullOrWhiteSpace(dir) || !Directory.Exists(dir)) continue;
+                        var name = Path.GetFileName(dir);
+                        var exe = PickPrimaryExecutable(dir, name, maxDepth: 3);
+                        if (exe != null)
+                        {
+                            g = new DetectedGame
+                            {
+                                Name = CleanDisplayName(name),
+                                ExePath = exe,
+                                Store = "Ubisoft",
+                                LauncherStubs = FindLauncherStubs(dir, exe)
+                            };
+                        }
+                    }
+                    catch { }
+                    if (g != null) yield return g;
+                }
+            }
         }
 
         private static IEnumerable<DetectedGame> ScanEpicGames()
@@ -118,7 +322,6 @@ namespace ZeroState.Core
                             if (LauncherStubNames.Contains(baseName, StringComparer.OrdinalIgnoreCase))
                             {
                                 stubs.Add(baseName);
-                                // Look for the real game executable in the same directory as the launcher stub
                                 var siblingDir = Path.GetDirectoryName(candidate)!;
                                 var siblingReal = PickPrimaryExecutable(siblingDir, name, maxDepth: 1);
                                 exePath = siblingReal ?? candidate;
@@ -264,6 +467,10 @@ namespace ZeroState.Core
             CollectExes(rootDir, 0, maxDepth, exes);
             if (exes.Count == 0) return null;
 
+            // Direct match for Call of Duty HQ primary executable
+            var codExe = exes.FirstOrDefault(f => f.Name.Equals("cod.exe", StringComparison.OrdinalIgnoreCase));
+            if (codExe != null) return codExe.FullName;
+
             string normGame = new string(gameName.Where(char.IsLetterOrDigit).ToArray()).ToLowerInvariant();
             var filtered = exes.Where(f =>
             {
@@ -272,14 +479,13 @@ namespace ZeroState.Core
                 if (IgnoredExeFragments.Any(frag => low.Contains(frag))) return false;
                 if (f.FullName.Contains(@"_CommonRedist", StringComparison.OrdinalIgnoreCase)) return false;
                 if (f.FullName.Contains(@"\Redist\", StringComparison.OrdinalIgnoreCase)) return false;
-                return f.Length >= 256 * 1024; // ignore tiny stub shims (<256 KB) when real binaries exist
+                return f.Length >= 256 * 1024;
             }).ToList();
 
             if (filtered.Count == 0)
                 filtered = exes.Where(f => !IgnoredExeFragments.Any(frag => f.Name.ToLowerInvariant().Contains(frag))).ToList();
             if (filtered.Count == 0) return null;
 
-            // Score candidates: Shipping/Win64 game binary + name match + binary size
             return filtered
                 .OrderByDescending(f =>
                 {
@@ -347,18 +553,13 @@ namespace ZeroState.Core
         {
             var st = new WindowsOptimizerState();
 
-            // 1. Xbox Game DVR (enabled if either key is missing or == 1)
             bool dvrStore = ReadDword(Registry.CurrentUser, @"System\GameConfigStore", "GameDVR_Enabled", 1) != 0;
             bool dvrCapture = ReadDword(Registry.CurrentUser, @"SOFTWARE\Microsoft\Windows\CurrentVersion\GameDVR", "AppCaptureEnabled", 1) != 0;
             st.GameDvrEnabled = dvrStore || dvrCapture;
 
-            // 2. Windows Game Mode (default 1 on Windows 10/11)
             st.GameModeEnabled = ReadDword(Registry.CurrentUser, @"Software\Microsoft\GameBar", "AutoGameModeEnabled", 1) != 0;
-
-            // 3. Hardware-Accelerated GPU Scheduling (read-only status)
             st.HagsEnabled = ReadDword(Registry.LocalMachine, @"SYSTEM\CurrentControlSet\Control\GraphicsDrivers", "HwSchMode", 1) == 2;
 
-            // 4. Windows Service Host Grouping (SvcHostSplitThresholdInKB; default 380000 KB = ~3.5 GB)
             long totalRamKb = Math.Max(4 * 1024 * 1024L, GC.GetGCMemoryInfo().TotalAvailableMemoryBytes / 1024L);
             int splitKb = ReadDword(Registry.LocalMachine, @"SYSTEM\CurrentControlSet\Control", "SvcHostSplitThresholdInKB", 380000);
             st.SvcHostConsolidated = splitKb >= totalRamKb || splitKb >= 16_000_000;
@@ -371,7 +572,6 @@ namespace ZeroState.Core
             }
             catch { }
 
-            // 5. Existing High-Performance Discrete GPU overrides
             try
             {
                 using var k = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\DirectX\UserGpuPreferences");
@@ -397,10 +597,8 @@ namespace ZeroState.Core
             using var k = Registry.LocalMachine.CreateSubKey(@"SYSTEM\CurrentControlSet\Control");
             if (consolidate)
             {
-                // Official Microsoft documented setting: set threshold above installed RAM so Windows merges
-                // compatible svchost.exe instances (~43 -> ~14) on next boot. 100% safe & reversible.
                 long ramKb = Math.Max(16 * 1024 * 1024L, (GC.GetGCMemoryInfo().TotalAvailableMemoryBytes / 1024L) + 1024 * 1024L);
-                int clamped = (int)Math.Min(ramKb, 0x04000000); // cap at 64 GB KB (fits signed 32-bit DWORD)
+                int clamped = (int)Math.Min(ramKb, 0x04000000);
                 k.SetValue("SvcHostSplitThresholdInKB", clamped, RegistryValueKind.DWord);
             }
             else

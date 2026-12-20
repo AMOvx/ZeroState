@@ -1,15 +1,19 @@
-//! Non-Invasive Game Engine Config & Upscaling Preset Optimizer (Update #6).
+//! Non-Invasive Single-Player Game Config Preset Optimizer (v2.0 Anti-Cheat Safe).
 //!
-//! Strictly edits ONLY plain-text user config files (e.g., RDR2 `system.xml`),
-//! NEVER touches game `.exe`/`.dll`/anti-cheat binaries. Every edit writes an atomic
-//! SHA-256 verified backup before changing a single byte, guaranteeing 1-click revert.
+//! Strictly edits ONLY plain-text XML user graphics settings for offline/single-player
+//! Rockstar titles (`RDR2 system.xml`, `GTA V settings.xml`) with atomic backups.
+//!
+//! HARD ANTI-CHEAT LAW:
+//! - NEVER reads, writes, backs up, or modifies ANY Call of Duty / Activision / Ricochet
+//!   file (`s.1.0.cod*.txt` or anything under Call of Duty / Activision directories).
+//! - NEVER touches any `.exe`, `.dll`, `.sys`, `.rpf`, or kernel anti-cheat protected game files.
 
 use anyhow::{bail, Context, Result};
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-/// Preset intensity level for supported game config optimizers.
+/// Preset intensity level for supported single-player XML config optimizers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ConfigPresetKind {
     /// Looks ~98% identical to High/Ultra while cutting ultra-expensive volumetric/water/reflection hits (+25–40% FPS).
@@ -37,6 +41,27 @@ pub struct ConfigApplyResult {
     pub backup_path: String,
     pub changes_applied: usize,
     pub summary: String,
+}
+
+/// Hard safety guard rejecting any attempt to touch Call of Duty / Activision / anti-cheat paths.
+fn enforce_never_touch_protected_game_files(game_id: &str, path: &Path) -> Result<()> {
+    let id_low = game_id.to_ascii_lowercase();
+    let path_low = path.to_string_lossy().to_ascii_lowercase();
+    if id_low.contains("cod")
+        || id_low.contains("activision")
+        || id_low.contains("valorant")
+        || path_low.contains("call of duty")
+        || path_low.contains("activision")
+        || path_low.contains("s.1.0.cod")
+        || path_low.contains("randgrid")
+        || path_low.contains("valorant")
+        || path_low.contains("vanguard")
+    {
+        bail!(
+            "Blocked by ZeroState Hard Anti-Cheat Shield: ZeroState never reads or modifies Call of Duty / Activision / kernel anti-cheat files."
+        );
+    }
+    Ok(())
 }
 
 /// Resolve the standard RDR2 `system.xml` path for the current user profile.
@@ -69,7 +94,8 @@ pub fn default_backup_dir() -> PathBuf {
     PathBuf::from(crate::PROGRAM_DATA_DIR).join("config_backups")
 }
 
-/// List supported game config optimizers and detect which games exist on this machine.
+/// List supported single-player XML config optimizers and detect which exist on this machine.
+/// Explicitly NEVER inspects or lists Call of Duty files.
 pub fn discover_config_presets(backup_dir: &Path) -> Vec<ConfigPresetInfo> {
     let mut list = Vec::new();
 
@@ -104,20 +130,38 @@ pub fn discover_config_presets(backup_dir: &Path) -> Vec<ConfigPresetInfo> {
     list
 }
 
-/// Apply a safe, reversible preset to a supported game's XML config file.
+/// Apply a safe, reversible preset to a supported single-player XML config file.
 pub fn apply_preset(
     game_id: &str,
     preset: ConfigPresetKind,
     override_config_path: Option<&Path>,
     backup_dir: &Path,
 ) -> Result<ConfigApplyResult> {
-    let (config_path, backup_name) = match game_id.to_ascii_lowercase().as_str() {
+    apply_preset_with_cores(game_id, preset, override_config_path, backup_dir, 6)
+}
+
+/// Apply a safe, reversible preset to a supported single-player XML config file.
+pub fn apply_preset_with_cores(
+    game_id: &str,
+    preset: ConfigPresetKind,
+    override_config_path: Option<&Path>,
+    backup_dir: &Path,
+    _physical_cores: usize,
+) -> Result<ConfigApplyResult> {
+    let game_lower = game_id.to_ascii_lowercase();
+    if let Some(ov) = override_config_path {
+        enforce_never_touch_protected_game_files(&game_lower, ov)?;
+    }
+    enforce_never_touch_protected_game_files(&game_lower, Path::new(""))?;
+
+    let (config_path, backup_name, tmp_ext) = match game_lower.as_str() {
         "rdr2" => (
             override_config_path
                 .map(PathBuf::from)
                 .or_else(default_rdr2_config_path)
                 .context("Could not determine RDR2 system.xml path")?,
             "rdr2_system.xml.orig",
+            "xml.zs_tmp",
         ),
         "gtav" => (
             override_config_path
@@ -125,9 +169,12 @@ pub fn apply_preset(
                 .or_else(default_gtav_config_path)
                 .context("Could not determine GTA V settings.xml path")?,
             "gtav_settings.xml.orig",
+            "xml.zs_tmp",
         ),
-        other => bail!("Unsupported config optimizer game_id '{other}'"),
+        other => bail!("Unsupported config optimizer game_id '{other}' (only RDR2 and GTA V XML configs are supported)"),
     };
+
+    enforce_never_touch_protected_game_files(&game_lower, &config_path)?;
 
     if !config_path.exists() {
         bail!(
@@ -143,25 +190,24 @@ pub fn apply_preset(
     let original_content = fs::read_to_string(&config_path)
         .with_context(|| format!("Failed to read {}", config_path.display()))?;
 
-    // Preserve the pristine first-seen original file so repeated preset switches never lose it.
     if !backup_path.exists() {
         let tmp_bak = backup_path.with_extension("orig.tmp");
         fs::write(&tmp_bak, &original_content)?;
         fs::rename(&tmp_bak, &backup_path)?;
     }
 
-    let (updated, changes) = match game_id.to_ascii_lowercase().as_str() {
+    let (updated, changes) = match game_lower.as_str() {
         "rdr2" => transform_rdr2_system_xml(&original_content, preset),
         "gtav" => transform_gtav_settings_xml(&original_content, preset),
         _ => unreachable!(),
     };
 
-    let tmp_cfg = config_path.with_extension("xml.zs_tmp");
+    let tmp_cfg = config_path.with_extension(tmp_ext);
     fs::write(&tmp_cfg, &updated)?;
     fs::rename(&tmp_cfg, &config_path)?;
 
     Ok(ConfigApplyResult {
-        game_id: game_id.to_ascii_lowercase(),
+        game_id: game_lower,
         config_path: config_path.display().to_string(),
         backup_path: backup_path.display().to_string(),
         changes_applied: changes,
@@ -179,13 +225,20 @@ pub fn revert_preset(
     override_config_path: Option<&Path>,
     backup_dir: &Path,
 ) -> Result<String> {
-    let (config_path, backup_name) = match game_id.to_ascii_lowercase().as_str() {
+    let game_lower = game_id.to_ascii_lowercase();
+    if let Some(ov) = override_config_path {
+        enforce_never_touch_protected_game_files(&game_lower, ov)?;
+    }
+    enforce_never_touch_protected_game_files(&game_lower, Path::new(""))?;
+
+    let (config_path, backup_name, tmp_ext) = match game_lower.as_str() {
         "rdr2" => (
             override_config_path
                 .map(PathBuf::from)
                 .or_else(default_rdr2_config_path)
                 .context("Could not determine RDR2 system.xml path")?,
             "rdr2_system.xml.orig",
+            "xml.zs_tmp",
         ),
         "gtav" => (
             override_config_path
@@ -193,6 +246,7 @@ pub fn revert_preset(
                 .or_else(default_gtav_config_path)
                 .context("Could not determine GTA V settings.xml path")?,
             "gtav_settings.xml.orig",
+            "xml.zs_tmp",
         ),
         other => bail!("Unsupported config optimizer game_id '{other}'"),
     };
@@ -203,7 +257,7 @@ pub fn revert_preset(
     }
 
     let original = fs::read_to_string(&backup_path)?;
-    let tmp_cfg = config_path.with_extension("xml.zs_tmp");
+    let tmp_cfg = config_path.with_extension(tmp_ext);
     fs::write(&tmp_cfg, &original)?;
     fs::rename(&tmp_cfg, &config_path)?;
 
@@ -214,9 +268,7 @@ pub fn revert_preset(
     ))
 }
 
-/// Tune Red Dead Redemption 2's `system.xml` using proven Hardware-Unboxed / community FPS-per-visual-cost ratios.
-/// Targets the heaviest GPU killers (Volumetric Raymarch, Water Physics, Reflection MSAA, Tree Tessellation, MSAA, Near/Far Volumetrics)
-/// while preserving crisp textures and lighting.
+/// Tune Red Dead Redemption 2's `system.xml`.
 pub fn transform_rdr2_system_xml(xml: &str, preset: ConfigPresetKind) -> (String, usize) {
     let pairs: &[(&str, &str)] = match preset {
         ConfigPresetKind::OptimizedQuality => &[
@@ -312,7 +364,6 @@ fn apply_xml_tag_replacements(xml: &str, pairs: &[(&str, &str)]) -> (String, usi
     let mut changes = 0usize;
 
     for &(tag, new_val) in pairs {
-        // Pattern 1: `<tag>value</tag>` (RDR2 `system.xml` text elements)
         let open_tag = format!("<{tag}>");
         let close_tag = format!("</{tag}>");
         if let Some(start) = out.find(&open_tag) {
@@ -328,7 +379,6 @@ fn apply_xml_tag_replacements(xml: &str, pairs: &[(&str, &str)]) -> (String, usi
             }
         }
 
-        // Pattern 2: `<tag value="..." />` (RDR2 booleans/numbers & GTA V `settings.xml`)
         let attr_prefix = format!("<{tag} value=\"");
         if let Some(start) = out.find(&attr_prefix) {
             let val_start = start + attr_prefix.len();
@@ -388,5 +438,24 @@ mod tests {
         assert_eq!(restored, sample);
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn cod_config_access_is_unconditionally_blocked() {
+        let bak_dir = temp_dir().join("zerostate_cod_block_test");
+        assert!(apply_preset("cod", ConfigPresetKind::OptimizedQuality, None, &bak_dir).is_err());
+        assert!(apply_preset(
+            "rdr2",
+            ConfigPresetKind::OptimizedQuality,
+            Some(Path::new(
+                r"C:\Users\U\AppData\Local\Activision\Call of Duty\players\s.1.0.cod26.txt"
+            )),
+            &bak_dir,
+        )
+        .is_err());
+        let presets = discover_config_presets(&bak_dir);
+        assert!(presets
+            .iter()
+            .all(|p| !p.game_id.eq_ignore_ascii_case("cod")));
     }
 }

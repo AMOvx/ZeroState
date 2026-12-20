@@ -12,6 +12,7 @@ namespace ZeroState
     {
         private Mutex? _single;
         private EventWaitHandle? _showSignal;
+        private EventWaitHandle? _exitSignal;
         public static MainWindow? Shell { get; private set; }
 
         protected override void OnStartup(StartupEventArgs e)
@@ -36,22 +37,50 @@ namespace ZeroState
                 return;
             }
 
-            bool setup = Installer.IsSetupMode(args);
-            bool uninstall = args.Contains("--uninstall", StringComparer.OrdinalIgnoreCase);
+            bool silentInstall = args.Any(a =>
+                a.Equals("--install-silent", StringComparison.OrdinalIgnoreCase)
+                || a.Equals("/silent", StringComparison.OrdinalIgnoreCase)
+                || a.Equals("/S", StringComparison.OrdinalIgnoreCase));
+            bool silentUninstall = args.Any(a =>
+                a.Equals("--uninstall-silent", StringComparison.OrdinalIgnoreCase));
+            bool setup = !silentInstall && Installer.IsSetupMode(args);
+            bool uninstall = !silentUninstall && args.Contains("--uninstall", StringComparer.OrdinalIgnoreCase);
 
-            // 2. Setup and Uninstall require elevation -> relaunch via UAC cleanly
-            if ((setup || uninstall) && !Elevation.IsAdmin)
+            // 2. Setup, Uninstall, and Silent WinGet Install/Uninstall require elevation
+            if ((setup || uninstall || silentInstall || silentUninstall) && !Elevation.IsAdmin)
             {
                 try
                 {
-                    Process.Start(new ProcessStartInfo(Paths.Exe, string.Join(" ", args))
+                    var p = Process.Start(new ProcessStartInfo(Paths.Exe, string.Join(" ", args))
                     {
                         UseShellExecute = true,
                         Verb = "runas"
                     });
+                    if (silentInstall || silentUninstall)
+                    {
+                        p?.WaitForExit();
+                        Shutdown(p?.ExitCode ?? 1);
+                        return;
+                    }
                 }
-                catch { }
+                catch
+                {
+                    if (silentInstall || silentUninstall) { Shutdown(1); return; }
+                }
                 Shutdown();
+                return;
+            }
+
+            if (silentInstall)
+            {
+                Shutdown(Installer.RunSilentInstall(Paths.InstallDir));
+                return;
+            }
+
+            if (silentUninstall)
+            {
+                Installer.UninstallAsync(keepProfiles: false).GetAwaiter().GetResult();
+                Shutdown(0);
                 return;
             }
 
@@ -74,6 +103,7 @@ namespace ZeroState
             // 3. Normal dashboard mode: single instance; second click brings existing window forward
             _single = new Mutex(true, "ZeroState.Dashboard.SingleInstance", out bool first);
             _showSignal = new EventWaitHandle(false, EventResetMode.AutoReset, "ZeroState.Dashboard.Show");
+            _exitSignal = new EventWaitHandle(false, EventResetMode.AutoReset, "ZeroState.Dashboard.Exit");
             if (!first)
             {
                 _showSignal.Set();
@@ -85,6 +115,17 @@ namespace ZeroState
             {
                 while (_showSignal.WaitOne())
                     Dispatcher.Invoke(ShowMain);
+            })
+            { IsBackground = true }.Start();
+
+            // Allows Tray "Exit Completely (0% Resources)" to shut down Dashboard UI cleanly BEFORE stopping the service!
+            new Thread(() =>
+            {
+                if (_exitSignal.WaitOne())
+                {
+                    try { Dispatcher.Invoke(() => Shell?.ShutdownUiOnlyImmediate()); } catch { }
+                    Environment.Exit(0);
+                }
             })
             { IsBackground = true }.Start();
 

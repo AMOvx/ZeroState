@@ -43,8 +43,7 @@ const FWPM_LAYER_ALE_AUTH_CONNECT_V6: GUID =
 const FWPM_CONDITION_ALE_APP_ID: GUID = GUID::from_u128(0xd78e1e87_8644_4ea5_9437_d809ecefc971);
 const FWPM_CONDITION_IP_REMOTE_ADDRESS: GUID =
     GUID::from_u128(0xb235ae9a_1d64_49b8_a44c_5ff3d9095045);
-const FWPM_CONDITION_IP_REMOTE_PORT: GUID =
-    GUID::from_u128(0xc35a604d_d22b_4e1a_91b4_68f674ee674b);
+const FWPM_CONDITION_IP_REMOTE_PORT: GUID = GUID::from_u128(0xc35a604d_d22b_4e1a_91b4_68f674ee674b);
 
 #[repr(C)]
 #[derive(Default)]
@@ -141,20 +140,14 @@ struct FwpmFilter0 {
     effective_weight: FwpValue0,
 }
 
-type FwpmEngineOpen0Fn = unsafe extern "system" fn(
-    PCWSTR,
-    u32,
-    *const c_void,
-    *const FwpmSession0,
-    *mut HANDLE,
-) -> u32;
+type FwpmEngineOpen0Fn =
+    unsafe extern "system" fn(PCWSTR, u32, *const c_void, *const FwpmSession0, *mut HANDLE) -> u32;
 type FwpmEngineClose0Fn = unsafe extern "system" fn(HANDLE) -> u32;
 type FwpmSubLayerAdd0Fn =
     unsafe extern "system" fn(HANDLE, *const FwpmSublayer0, *const c_void) -> u32;
 type FwpmFilterAdd0Fn =
     unsafe extern "system" fn(HANDLE, *const FwpmFilter0, *const c_void, *mut u64) -> u32;
-type FwpmGetAppIdFromFileName0Fn =
-    unsafe extern "system" fn(PCWSTR, *mut *mut FwpByteBlob) -> u32;
+type FwpmGetAppIdFromFileName0Fn = unsafe extern "system" fn(PCWSTR, *mut *mut FwpByteBlob) -> u32;
 type FwpmFreeMemory0Fn = unsafe extern "system" fn(*mut *mut c_void);
 
 struct WfpApi {
@@ -174,28 +167,27 @@ fn load_wfp_api() -> Option<&'static WfpApi> {
             // SAFETY: Official Windows Filtering Platform user-mode client DLL.
             let hmod = unsafe { LoadLibraryA(PCSTR(c"fwpuclnt.dll".as_ptr().cast())) }.ok()?;
             // SAFETY: Signatures match official `fwpmu.h`.
+            type FarProc = unsafe extern "system" fn() -> isize;
             unsafe {
                 Some(WfpApi {
-                    engine_open: std::mem::transmute::<_, FwpmEngineOpen0Fn>(GetProcAddress(
+                    engine_open: std::mem::transmute::<FarProc, FwpmEngineOpen0Fn>(GetProcAddress(
                         hmod,
                         PCSTR(c"FwpmEngineOpen0".as_ptr().cast()),
                     )?),
-                    engine_close: std::mem::transmute::<_, FwpmEngineClose0Fn>(GetProcAddress(
-                        hmod,
-                        PCSTR(c"FwpmEngineClose0".as_ptr().cast()),
-                    )?),
-                    sublayer_add: std::mem::transmute::<_, FwpmSubLayerAdd0Fn>(GetProcAddress(
-                        hmod,
-                        PCSTR(c"FwpmSubLayerAdd0".as_ptr().cast()),
-                    )?),
-                    filter_add: std::mem::transmute::<_, FwpmFilterAdd0Fn>(GetProcAddress(
+                    engine_close: std::mem::transmute::<FarProc, FwpmEngineClose0Fn>(
+                        GetProcAddress(hmod, PCSTR(c"FwpmEngineClose0".as_ptr().cast()))?,
+                    ),
+                    sublayer_add: std::mem::transmute::<FarProc, FwpmSubLayerAdd0Fn>(
+                        GetProcAddress(hmod, PCSTR(c"FwpmSubLayerAdd0".as_ptr().cast()))?,
+                    ),
+                    filter_add: std::mem::transmute::<FarProc, FwpmFilterAdd0Fn>(GetProcAddress(
                         hmod,
                         PCSTR(c"FwpmFilterAdd0".as_ptr().cast()),
                     )?),
-                    get_app_id: std::mem::transmute::<_, FwpmGetAppIdFromFileName0Fn>(
+                    get_app_id: std::mem::transmute::<FarProc, FwpmGetAppIdFromFileName0Fn>(
                         GetProcAddress(hmod, PCSTR(c"FwpmGetAppIdFromFileName0".as_ptr().cast()))?,
                     ),
-                    free_memory: std::mem::transmute::<_, FwpmFreeMemory0Fn>(GetProcAddress(
+                    free_memory: std::mem::transmute::<FarProc, FwpmFreeMemory0Fn>(GetProcAddress(
                         hmod,
                         PCSTR(c"FwpmFreeMemory0".as_ptr().cast()),
                     )?),
@@ -215,9 +207,13 @@ pub struct DynamicWfpGuard {
 // SAFETY: WFP engine HANDLEs are thread-safe kernel handles across threads when synchronized by our mutex.
 unsafe impl Send for DynamicWfpGuard {}
 
+/// Public constant exposing the mandatory dynamic session flag (`FWPM_SESSION_FLAG_DYNAMIC = 1`).
+pub const DYNAMIC_SESSION_FLAG: u32 = FWPM_SESSION_FLAG_DYNAMIC;
+
 impl DynamicWfpGuard {
     /// Activate dynamic kernel network exclusivity allowing only loopback, DNS/DHCP,
-    /// and the explicitly permitted executables (target game, launcher, anti-cheat, keep-alive apps).
+    /// `svchost.exe` (system DNS/DHCP/networking), and the explicitly permitted executables
+    /// (target game + sibling binaries, parent launcher, anti-cheat heartbeats, Keep-Alive voice apps).
     pub fn activate(permitted_exe_paths: &[String]) -> Option<Self> {
         let api = load_wfp_api()?;
 
@@ -228,7 +224,9 @@ impl DynamicWfpGuard {
                 name: session_name.as_mut_ptr(),
                 description: std::ptr::null_mut(),
             },
-            flags: FWPM_SESSION_FLAG_DYNAMIC,
+            // Strictly enforce FWPM_SESSION_FLAG_DYNAMIC so even TerminateProcess or BSOD
+            // vaporizes every ZeroState filter instantaneously in Windows BFE.
+            flags: DYNAMIC_SESSION_FLAG,
             txn_wait_timeout_in_ms: 5000,
             process_id: 0,
             sid: std::ptr::null_mut(),
@@ -248,7 +246,10 @@ impl DynamicWfpGuard {
             )
         };
         if status != 0 || engine_handle.is_invalid() {
-            debug!(status, "FwpmEngineOpen0 unavailable (requires Administrator/SYSTEM)");
+            debug!(
+                status,
+                "FwpmEngineOpen0 unavailable (requires Administrator/SYSTEM)"
+            );
             return None;
         }
 
@@ -276,7 +277,10 @@ impl DynamicWfpGuard {
         // SAFETY: Valid dynamic engine handle.
         let sub_err = unsafe { (api.sublayer_add)(engine_handle, &sublayer, std::ptr::null()) };
         if sub_err != 0 {
-            warn!(sub_err, "FwpmSubLayerAdd0 failed; rolling back dynamic WFP session");
+            warn!(
+                sub_err,
+                "FwpmSubLayerAdd0 failed; rolling back dynamic WFP session"
+            );
             return None;
         }
 
@@ -285,14 +289,26 @@ impl DynamicWfpGuard {
         guard.add_v4_loopback_permit(api);
         guard.add_v6_loopback_permit(api);
 
-        // 3. Top-priority PERMIT for DNS (53) & DHCP (67, 68)
-        for port in [53u16, 67, 68] {
+        // 3. Top-priority PERMIT for DNS (53), DHCPv4 (67, 68), and DHCPv6 (546, 547)
+        for port in [53u16, 67, 68, 546, 547] {
             guard.add_port_permit(api, FWPM_LAYER_ALE_AUTH_CONNECT_V4, port);
             guard.add_port_permit(api, FWPM_LAYER_ALE_AUTH_CONNECT_V6, port);
         }
 
-        // 4. High-priority PERMIT filters for every allowed executable path (game, launcher, anti-cheat, Discord)
-        for path in permitted_exe_paths {
+        // 4. High-priority PERMIT filters for svchost.exe (DNS/DHCP/NCSI) + every allowed executable path
+        //    (target game, sibling exes, parent launcher, anti-cheat heartbeats, Discord voice).
+        let mut all_paths: Vec<String> = Vec::with_capacity(permitted_exe_paths.len() + 1);
+        let svchost_path = r"C:\Windows\System32\svchost.exe";
+        if std::path::Path::new(svchost_path).exists()
+            && !permitted_exe_paths
+                .iter()
+                .any(|p| p.eq_ignore_ascii_case(svchost_path))
+        {
+            all_paths.push(svchost_path.to_string());
+        }
+        all_paths.extend(permitted_exe_paths.iter().cloned());
+
+        for path in &all_paths {
             guard.add_app_permit(api, path);
         }
 
@@ -397,7 +413,10 @@ impl DynamicWfpGuard {
             return;
         }
 
-        for layer in [FWPM_LAYER_ALE_AUTH_CONNECT_V4, FWPM_LAYER_ALE_AUTH_CONNECT_V6] {
+        for layer in [
+            FWPM_LAYER_ALE_AUTH_CONNECT_V4,
+            FWPM_LAYER_ALE_AUTH_CONNECT_V6,
+        ] {
             let mut cond = FwpmFilterCondition0 {
                 field_key: FWPM_CONDITION_ALE_APP_ID,
                 match_type: FWP_MATCH_EQUAL,
@@ -489,7 +508,12 @@ impl DynamicWfpGuard {
         let mut filter_id = 0u64;
         // SAFETY: Valid dynamic engine handle and initialized `FwpmFilter0` struct.
         let status = unsafe {
-            (api.filter_add)(self.engine_handle, &filter, std::ptr::null(), &mut filter_id)
+            (api.filter_add)(
+                self.engine_handle,
+                &filter,
+                std::ptr::null(),
+                &mut filter_id,
+            )
         };
         status == 0
     }
@@ -515,4 +539,158 @@ fn to_wide_nul(s: &str) -> Vec<u16> {
     let mut w: Vec<u16> = OsStr::new(s).encode_wide().collect();
     w.push(0);
     w
+}
+
+/// Build the guaranteed-safe outbound WFP allowlist for a game session (Upgrade #6):
+/// - Always includes `C:\Windows\System32\svchost.exe` (system DNS/DHCP/network services)
+/// - Includes `target_exe_path` + sibling `.exe` files in the target game's directory
+///   (e.g. `cod.exe` + `bootstrapper.exe` + anti-cheat helper in the same folder)
+/// - Includes every `Target`, `Protected`, and `ThrottleOnly` process path from the safety audit
+///   (anti-cheat `vgc.exe`/`easyanticheat*`/`beservice.exe`, voice `discord.exe`, launchers `steam.exe`/`battle.net.exe`)
+pub fn build_wfp_permitted_paths(
+    target_exe_path: &str,
+    entries: &[zs_common::ipc::ProcessAuditEntry],
+) -> Vec<String> {
+    use std::collections::HashSet;
+    use std::path::Path;
+    use zs_common::ipc::ProcessBucket;
+
+    let mut seen_lower = HashSet::new();
+    let mut out = Vec::new();
+    let mut push_unique = |raw: &str| {
+        if raw.is_empty() {
+            return;
+        }
+        let lower = raw.to_ascii_lowercase();
+        if seen_lower.insert(lower) {
+            out.push(raw.to_string());
+        }
+    };
+
+    // Always permit Windows svchost.exe for DNS/DHCP/network stack
+    push_unique(r"C:\Windows\System32\svchost.exe");
+
+    // Permit target game executable + ALL sibling executables without entry cap
+    if !target_exe_path.is_empty() {
+        push_unique(target_exe_path);
+        if let Some(parent_dir) = Path::new(target_exe_path).parent() {
+            if let Ok(rd) = std::fs::read_dir(parent_dir) {
+                for entry in rd.flatten() {
+                    let p = entry.path();
+                    if p.is_file()
+                        && p.extension()
+                            .and_then(|e| e.to_str())
+                            .is_some_and(|e| e.eq_ignore_ascii_case("exe"))
+                    {
+                        if let Some(s) = p.to_str() {
+                            push_unique(s);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Permit all Target, Protected (anti-cheat, Discord, system), and ThrottleOnly (Steam/Battle.net launchers)
+    for e in entries {
+        if matches!(
+            e.bucket,
+            ProcessBucket::Target | ProcessBucket::Protected | ProcessBucket::ThrottleOnly
+        ) {
+            if let Some(ref p) = e.full_path {
+                push_unique(p);
+            }
+        }
+    }
+
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use zs_common::ipc::{ProcessAuditEntry, ProcessBucket};
+
+    fn mk(exe: &str, path: &str, bucket: ProcessBucket) -> ProcessAuditEntry {
+        ProcessAuditEntry {
+            pid: 100,
+            parent_pid: 4,
+            creation_time_100ns: 1,
+            exe_name: exe.to_string(),
+            full_path: Some(path.to_string()),
+            bucket,
+            reason: "test".to_string(),
+            signer: None,
+            is_ppl: false,
+            vram_heavy_flag: false,
+            working_set_mb: 10,
+        }
+    }
+
+    #[test]
+    fn wfp_dynamic_flag_and_ranked_multiplayer_allowlist_invariants() {
+        assert_eq!(DYNAMIC_SESSION_FLAG, 0x0000_0001);
+
+        let entries = vec![
+            mk(
+                "vgc.exe",
+                r"C:\Program Files\Riot Vanguard\vgc.exe",
+                ProcessBucket::Protected,
+            ),
+            mk(
+                "EasyAntiCheat_EOS.exe",
+                r"C:\Program Files (x86)\EasyAntiCheat_EOS\EasyAntiCheat_EOS.exe",
+                ProcessBucket::Protected,
+            ),
+            mk(
+                "BEService.exe",
+                r"C:\Program Files (x86)\Common Files\BattlEye\BEService.exe",
+                ProcessBucket::Protected,
+            ),
+            mk(
+                "bootstrapper.exe",
+                r"C:\Games\COD\bootstrapper.exe",
+                ProcessBucket::Protected,
+            ),
+            mk(
+                "Discord.exe",
+                r"C:\Users\U\AppData\Local\Discord\Discord.exe",
+                ProcessBucket::Protected,
+            ),
+            mk(
+                "steam.exe",
+                r"C:\Program Files (x86)\Steam\steam.exe",
+                ProcessBucket::ThrottleOnly,
+            ),
+            mk(
+                "Battle.net.exe",
+                r"C:\Program Files (x86)\Battle.net\Battle.net.exe",
+                ProcessBucket::ThrottleOnly,
+            ),
+            mk(
+                "OneDrive.exe",
+                r"C:\Users\U\OneDrive.exe",
+                ProcessBucket::Freeze,
+            ),
+        ];
+
+        let allowed = build_wfp_permitted_paths(r"C:\Games\COD\cod.exe", &entries);
+        let has = |needle: &str| allowed.iter().any(|p| p.eq_ignore_ascii_case(needle));
+
+        assert!(has(r"C:\Windows\System32\svchost.exe"));
+        assert!(has(r"C:\Games\COD\cod.exe"));
+        assert!(has(r"C:\Games\COD\bootstrapper.exe"));
+        assert!(has(r"C:\Program Files\Riot Vanguard\vgc.exe"));
+        assert!(has(
+            r"C:\Program Files (x86)\EasyAntiCheat_EOS\EasyAntiCheat_EOS.exe"
+        ));
+        assert!(has(
+            r"C:\Program Files (x86)\Common Files\BattlEye\BEService.exe"
+        ));
+        assert!(has(r"C:\Users\U\AppData\Local\Discord\Discord.exe"));
+        assert!(has(r"C:\Program Files (x86)\Steam\steam.exe"));
+        assert!(has(r"C:\Program Files (x86)\Battle.net\Battle.net.exe"));
+        // Frozen bloat MUST NOT be permitted outbound
+        assert!(!has(r"C:\Users\U\OneDrive.exe"));
+    }
 }

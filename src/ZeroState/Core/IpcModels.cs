@@ -35,6 +35,14 @@ namespace ZeroState.Core
         public string VramBadge => VramHeavyFlag ? "VRAM" : "";
     }
 
+    public sealed class StaticShieldEntry
+    {
+        [JsonPropertyName("category")] public string Category { get; set; } = "";
+        [JsonPropertyName("name")] public string Name { get; set; } = "";
+        [JsonPropertyName("source_game")] public string SourceGame { get; set; } = "";
+        [JsonPropertyName("detail")] public string Detail { get; set; } = "";
+    }
+
     public sealed class DryRunReport
     {
         [JsonPropertyName("scan_duration_ms")] public ulong ScanDurationMs { get; set; }
@@ -45,7 +53,32 @@ namespace ZeroState.Core
         [JsonPropertyName("freeze_count")] public int FreezeCount { get; set; }
         [JsonPropertyName("estimated_reclaimable_ram_mb")] public ulong EstimatedReclaimableRamMb { get; set; }
         [JsonPropertyName("vram_heavy_candidates")] public List<string> VramHeavyCandidates { get; set; } = new();
+        [JsonPropertyName("anticheat_hard_safe_active")] public bool AntiCheatHardSafeActive { get; set; }
+        [JsonPropertyName("active_anticheats_detected")] public List<string> ActiveAntiCheatsDetected { get; set; } = new();
+        [JsonPropertyName("static_shields")] public List<StaticShieldEntry> StaticShields { get; set; } = new();
         [JsonPropertyName("entries")] public List<ProcessAuditEntry> Entries { get; set; } = new();
+    }
+
+    public sealed class GameShieldManifest
+    {
+        [JsonPropertyName("install_root")] public string InstallRoot { get; set; } = "";
+        [JsonPropertyName("detected_store")] public string DetectedStore { get; set; } = "Standalone";
+        [JsonPropertyName("detected_engine")] public string DetectedEngine { get; set; } = "";
+        [JsonPropertyName("anticheat_risk")] public string AntiCheatRisk { get; set; } = "NoneDetected";
+        [JsonPropertyName("safety_posture")] public string SafetyPosture { get; set; } = "StandardSafe";
+        [JsonPropertyName("detected_anticheats")] public List<string> DetectedAntiCheats { get; set; } = new();
+        [JsonPropertyName("shielded_executables")] public List<string> ShieldedExecutables { get; set; } = new();
+        [JsonPropertyName("shielded_drivers")] public List<string> ShieldedDrivers { get; set; } = new();
+        [JsonPropertyName("shielded_services")] public List<string> ShieldedServices { get; set; } = new();
+        [JsonPropertyName("shielded_signers")] public List<string> ShieldedSigners { get; set; } = new();
+        [JsonPropertyName("shielded_dll_indicators")] public List<string> ShieldedDllIndicators { get; set; } = new();
+        [JsonPropertyName("discovered_launcher_stubs")] public List<string> DiscoveredLauncherStubs { get; set; } = new();
+        [JsonPropertyName("analysis_steps")] public List<string> AnalysisSteps { get; set; } = new();
+        [JsonPropertyName("files_scanned")] public int FilesScanned { get; set; }
+        [JsonPropertyName("executables_found")] public int ExecutablesFound { get; set; }
+        [JsonPropertyName("drivers_found")] public int DriversFound { get; set; }
+        [JsonPropertyName("analysis_duration_ms")] public ulong AnalysisDurationMs { get; set; }
+        [JsonPropertyName("analyzed_at_unix")] public ulong AnalyzedAtUnix { get; set; }
     }
 
     public sealed class GameProfile
@@ -63,6 +96,7 @@ namespace ZeroState.Core
         [JsonPropertyName("suppress_dwm_effects")] public bool SuppressDwmEffects { get; set; } = true;
         [JsonPropertyName("precision_timer")] public bool PrecisionTimer { get; set; } = true;
         [JsonPropertyName("enabled")] public bool Enabled { get; set; } = true;
+        [JsonPropertyName("shield")] public GameShieldManifest? Shield { get; set; }
 
         public string StubSummary => LauncherStubs.Count > 0 ? string.Join(", ", LauncherStubs) : "Direct launch";
     }
@@ -78,8 +112,9 @@ namespace ZeroState.Core
 
     public sealed class ProfileStore
     {
-        [JsonPropertyName("schema_version")] public uint SchemaVersion { get; set; } = 1;
+        [JsonPropertyName("schema_version")] public uint SchemaVersion { get; set; } = 2;
         [JsonPropertyName("global_keep_alive_apps")] public List<string> GlobalKeepAliveApps { get; set; } = new();
+        [JsonPropertyName("never_throttle_apps")] public List<string> NeverThrottleApps { get; set; } = new();
         [JsonPropertyName("profiles")] public List<GameProfile> Profiles { get; set; } = new();
         [JsonPropertyName("watched_folders")] public List<FolderWatchRule> WatchedFolders { get; set; } = new();
     }
@@ -103,12 +138,23 @@ namespace ZeroState.Core
         [JsonPropertyName("ram_available_before_mb")] public ulong RamBeforeMb { get; set; }
         [JsonPropertyName("ram_available_after_arm_mb")] public ulong RamAfterMb { get; set; }
         [JsonPropertyName("ram_reclaimed_mb")] public ulong RamReclaimedMb { get; set; }
+        [JsonPropertyName("vram_reclaimed_mb")] public ulong VramReclaimedMb { get; set; }
+        [JsonPropertyName("mid_session_standby_purges")] public uint MidSessionStandbyPurges { get; set; }
+        [JsonPropertyName("hard_page_faults_per_sec_avg")] public double HardPageFaultsPerSecAvg { get; set; }
+        [JsonPropertyName("background_cpu_percent_before")] public double BackgroundCpuPercentBefore { get; set; }
+        [JsonPropertyName("background_cpu_percent_during")] public double BackgroundCpuPercentDuring { get; set; }
+        [JsonPropertyName("actual_timer_resolution_ms")] public double ActualTimerResolutionMs { get; set; }
+        [JsonPropertyName("thermal_guard_triggered")] public bool ThermalGuardTriggered { get; set; }
+        [JsonPropertyName("peak_cpu_temp_c")] public float? PeakCpuTempC { get; set; }
+        [JsonPropertyName("peak_gpu_temp_c")] public float? PeakGpuTempC { get; set; }
+        [JsonPropertyName("bottleneck_verdict")] public string BottleneckVerdict { get; set; } = "";
         [JsonPropertyName("frozen_process_count")] public int FrozenCount { get; set; }
         [JsonPropertyName("throttled_process_count")] public int ThrottledCount { get; set; }
         [JsonPropertyName("paused_service_count")] public int PausedServiceCount { get; set; }
         [JsonPropertyName("wfp_active")] public bool WfpActive { get; set; }
         [JsonPropertyName("wifi_scan_suppressed")] public bool WifiScanSuppressed { get; set; }
         [JsonPropertyName("precision_timer_active")] public bool PrecisionTimerActive { get; set; }
+        [JsonPropertyName("anticheat_hard_safe_active")] public bool AntiCheatHardSafeActive { get; set; }
         [JsonPropertyName("vram_actions_taken")] public List<string> VramActionsTaken { get; set; } = new();
         [JsonPropertyName("bottleneck_advice")] public List<string> BottleneckAdvice { get; set; } = new();
     }
@@ -125,6 +171,30 @@ namespace ZeroState.Core
         [JsonPropertyName("paused_service_count")] public int PausedServiceCount { get; set; }
     }
 
+    public sealed class LiveHardwareTelemetry
+    {
+        [JsonPropertyName("cpu_usage_percent")] public double CpuUsagePercent { get; set; }
+        [JsonPropertyName("cpu_temp_c")] public float? CpuTempC { get; set; }
+        [JsonPropertyName("ram_used_mb")] public ulong RamUsedMb { get; set; }
+        [JsonPropertyName("ram_total_mb")] public ulong RamTotalMb { get; set; }
+        [JsonPropertyName("ram_available_mb")] public ulong RamAvailableMb { get; set; }
+        [JsonPropertyName("ram_load_percent")] public uint RamLoadPercent { get; set; }
+        [JsonPropertyName("live_process_count")] public int LiveProcessCount { get; set; }
+        [JsonPropertyName("gpu_name")] public string? GpuName { get; set; }
+        [JsonPropertyName("gpu_usage_percent")] public uint? GpuUsagePercent { get; set; }
+        [JsonPropertyName("gpu_mem_ctrl_percent")] public uint? GpuMemCtrlPercent { get; set; }
+        [JsonPropertyName("gpu_power_watts")] public float? GpuPowerWatts { get; set; }
+        [JsonPropertyName("gpu_power_limit_watts")] public float? GpuPowerLimitWatts { get; set; }
+        [JsonPropertyName("gpu_temp_c")] public float? GpuTempC { get; set; }
+        [JsonPropertyName("gpu_clock_mhz")] public uint? GpuClockMhz { get; set; }
+        [JsonPropertyName("gpu_mem_clock_mhz")] public uint? GpuMemClockMhz { get; set; }
+        [JsonPropertyName("vram_used_mb")] public ulong? VramUsedMb { get; set; }
+        [JsonPropertyName("vram_total_mb")] public ulong? VramTotalMb { get; set; }
+        [JsonPropertyName("on_ac_power")] public bool OnAcPower { get; set; } = true;
+        [JsonPropertyName("battery_percent")] public int? BatteryPercent { get; set; }
+        [JsonPropertyName("sensor_source")] public string SensorSource { get; set; } = "";
+    }
+
     public sealed class CleanReport
     {
         [JsonPropertyName("processes_before")] public int ProcessesBefore { get; set; }
@@ -136,5 +206,7 @@ namespace ZeroState.Core
         [JsonPropertyName("ram_available_after_mb")] public ulong RamAvailableAfterMb { get; set; }
         [JsonPropertyName("ram_total_mb")] public ulong RamTotalMb { get; set; }
         [JsonPropertyName("duration_ms")] public ulong DurationMs { get; set; }
+        [JsonPropertyName("anticheat_hard_safe_active")] public bool AntiCheatHardSafeActive { get; set; }
+        [JsonPropertyName("notes")] public List<string> Notes { get; set; } = new();
     }
 }
