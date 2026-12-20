@@ -474,22 +474,34 @@ fn resume_handle(handle: HANDLE) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::process::Command;
+    use std::process::{Command, Stdio};
     use windows::Win32::System::Threading::NORMAL_PRIORITY_CLASS;
 
     #[test]
     fn throttle_only_saves_and_restores_priority_and_memory_priority_on_live_process() {
-        // Spawn a short-lived benign child process to test real Win32 priority & memory priority roundtrip.
-        let mut child = Command::new("cmd.exe")
-            .args(["/C", "ping -n 6 127.0.0.1 >nul"])
+        // Spawn a short-lived benign child process directly (no cmd.exe wrapper) to test real Win32 roundtrip.
+        let mut child = Command::new("ping.exe")
+            .args(["-n", "15", "127.0.0.1"])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
             .spawn()
             .expect("spawn benign child");
         let pid = child.id();
 
         let query_h = OwnedHandle(
-            unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) }
-                .expect("open child query"),
+            unsafe {
+                OpenProcess(
+                    PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SET_INFORMATION,
+                    false,
+                    pid,
+                )
+            }
+            .expect("open child query"),
         );
+        // Normalize baseline priority in case CI runner inherited a non-default class.
+        let _ = unsafe { SetPriorityClass(query_h.0, NORMAL_PRIORITY_CLASS) };
+        let _ = set_memory_priority(query_h.0, MEMORY_PRIORITY_NORMAL);
+
         let ctime = query_creation_time_100ns(query_h.0).expect("creation time");
         let prio_before = unsafe { GetPriorityClass(query_h.0) };
         let mem_before = get_memory_priority(query_h.0).expect("mem priority before");

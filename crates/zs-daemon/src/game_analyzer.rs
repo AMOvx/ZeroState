@@ -1200,8 +1200,9 @@ mod tests {
 
     #[test]
     fn pe_parser_reads_real_windows_exe_imports_readonly() {
-        let imports = parse_pe_imported_dlls(Path::new(r"C:\Windows\System32\notepad.exe"))
-            .expect("notepad.exe should parse as valid PE");
+        let exe = std::env::current_exe().expect("current test exe path");
+        let imports =
+            parse_pe_imported_dlls(&exe).expect("current Rust test exe should parse as valid PE");
         assert!(!imports.is_empty());
     }
 
