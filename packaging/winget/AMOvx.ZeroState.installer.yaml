@@ -14,6 +14,11 @@ InstallerSwitches:
   SilentWithProgress: --install-silent
 UpgradeBehavior: install
 ElevationRequirement: elevationRequired
+AppsAndFeaturesEntries:
+  - DisplayName: ZeroState
+    Publisher: AMO
+    DisplayVersion: 2.2.0
+    InstallerType: exe
 Installers:
   - Architecture: x64
     InstallerUrl: https://github.com/AMOvx/ZeroState/releases/download/v2.2.0/ZeroStateSetup.exe
