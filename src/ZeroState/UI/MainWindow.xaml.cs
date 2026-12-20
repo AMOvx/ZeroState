@@ -1417,7 +1417,11 @@ namespace ZeroState.UI
 
                 var left = new StackPanel { Margin = new Thickness(0, 0, 12, 0) };
                 left.Children.Add(new TextBlock { Text = c.Name, FontWeight = FontWeights.SemiBold, FontSize = 13 });
-                left.Children.Add(new TextBlock { Style = (Style)FindResource("MonoT"), FontSize = 11, Text = c.Path });
+                var userProf = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+                var displayPath = !string.IsNullOrEmpty(userProf) && c.Path.StartsWith(userProf, StringComparison.OrdinalIgnoreCase)
+                    ? "%USERPROFILE%" + c.Path[userProf.Length..]
+                    : c.Path;
+                left.Children.Add(new TextBlock { Style = (Style)FindResource("MonoT"), FontSize = 11, Text = displayPath });
 
                 var sz = new TextBlock
                 {

@@ -47,12 +47,16 @@ Modern gaming laptops and 16 GB Windows 11 desktops routinely idle at **240+ bac
 - **ACID Crash & Power-Loss Rollback:** Every change is written atomically to `dirty_state.lock` before applying, backed by `ZeroStateBootGuard` (Task Scheduler `ONSTART`) and the global **`Ctrl + Alt + Shift + R`** emergency restore hotkey.
 
 <p align="center">
-  <img src="docs/screenshots/app-home.png" width="49%" alt="ZeroState Home">
-  <img src="docs/screenshots/setup-installing.png" width="49%" alt="ZeroState Setup">
+  <img src="docs/screenshots/app-home.png" width="49%" alt="ZeroState Home & Live GPU Watts/VRAM Telemetry">
+  <img src="docs/screenshots/app-diagnostics.png" width="49%" alt="ZeroState 14-Point PC Gaming Diagnostics & Latency Probe">
 </p>
 <p align="center">
-  <img src="docs/screenshots/app-games.png" width="49%" alt="ZeroState Games">
-  <img src="docs/screenshots/app-optimizer.png" width="49%" alt="ZeroState Optimizer">
+  <img src="docs/screenshots/app-games.png" width="49%" alt="ZeroState 7-Phase Deep Game Genome Analyzer">
+  <img src="docs/screenshots/app-safety.png" width="49%" alt="ZeroState Anti-Cheat Hard-Safe Immutable Shields">
+</p>
+<p align="center">
+  <img src="docs/screenshots/app-optimizer.png" width="49%" alt="ZeroState Live System & GPU Optimizer">
+  <img src="docs/screenshots/setup-installing.png" width="49%" alt="ZeroState All-in-One Setup">
 </p>
 
 ---

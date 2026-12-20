@@ -44,11 +44,15 @@ namespace ZeroState.Core
                 Capture(main, Path.Combine(outDir, "app-games.png"));
 
                 main.SelectTab("Optimizer");
-                await Task.Delay(350);
+                await Task.Delay(900);
                 Capture(main, Path.Combine(outDir, "app-optimizer.png"));
 
+                main.SelectTab("Diagnostics");
+                await Task.Delay(1200);
+                Capture(main, Path.Combine(outDir, "app-diagnostics.png"));
+
                 main.SelectTab("Safety");
-                await Task.Delay(450);
+                await Task.Delay(500);
                 Capture(main, Path.Combine(outDir, "app-safety.png"));
 
                 main.SelectTab("Settings");
