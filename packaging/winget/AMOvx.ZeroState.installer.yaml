@@ -17,6 +17,6 @@ ElevationRequirement: elevationRequired
 Installers:
   - Architecture: x64
     InstallerUrl: https://github.com/AMOvx/ZeroState/releases/download/v2.1.0/ZeroStateSetup.exe
-    InstallerSha256: REPLACE_WITH_CI_RELEASE_SHA256_FROM_SHA256SUMS_TXT
+    InstallerSha256: 166E319CA1A9EAE087EC0621675516509D936BD0735EEFCB773D90BBE41A33B0
 ManifestType: installer
 ManifestVersion: 1.6.0

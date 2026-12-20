@@ -6,7 +6,7 @@
     "architecture": {
         "64bit": {
             "url": "https://github.com/AMOvx/ZeroState/releases/download/v2.1.0/ZeroStateCore.exe",
-            "hash": "REPLACE_WITH_CI_RELEASE_CORE_SHA256_FROM_SHA256SUMS_TXT"
+            "hash": "cecb701475bb3d37a20472d03da1bcda6b97558dac9ca8cc8d4822cdadf6a668"
         }
     },
     "bin": "ZeroStateCore.exe",
