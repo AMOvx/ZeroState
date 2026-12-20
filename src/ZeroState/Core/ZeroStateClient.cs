@@ -68,6 +68,59 @@ namespace ZeroState.Core
             return "ZeroStateCore service already stopped.";
         }
 
+        public async Task<PcDiagnosticsReport?> RunPcDiagnosticsAsync()
+        {
+            var resp = await SendRawAsync(new { cmd = "RunPcDiagnostics" }, 15000);
+            if (resp != null && resp.RootElement.TryGetProperty("type", out var t) && t.GetString() == "PcDiagnostics"
+                && resp.RootElement.TryGetProperty("data", out var data))
+                return JsonSerializer.Deserialize<PcDiagnosticsReport>(data.GetRawText());
+
+            var cliJson = await RunCoreCliAsync("diagnostics --json");
+            return TryDeserialize<PcDiagnosticsReport>(cliJson);
+        }
+
+        public async Task<WindowsErrorsReport?> GetWindowsErrorsAsync(uint lookbackDays = 14)
+        {
+            var resp = await SendRawAsync(new
+            {
+                cmd = "GetWindowsErrors",
+                payload = new { lookback_days = lookbackDays }
+            }, 15000);
+            if (resp != null && resp.RootElement.TryGetProperty("type", out var t) && t.GetString() == "WindowsErrors"
+                && resp.RootElement.TryGetProperty("data", out var data))
+                return JsonSerializer.Deserialize<WindowsErrorsReport>(data.GetRawText());
+
+            var cliJson = await RunCoreCliAsync($"errors --days {lookbackDays} --json");
+            return TryDeserialize<WindowsErrorsReport>(cliJson);
+        }
+
+        public async Task<LatencyProbeReport?> RunLatencyProbeAsync(uint durationSecs = 5)
+        {
+            var timeoutMs = (int)(durationSecs * 1000 + 8000);
+            var resp = await SendRawAsync(new
+            {
+                cmd = "RunLatencyProbe",
+                payload = new { duration_secs = durationSecs }
+            }, timeoutMs);
+            if (resp != null && resp.RootElement.TryGetProperty("type", out var t) && t.GetString() == "LatencyProbe"
+                && resp.RootElement.TryGetProperty("data", out var data))
+                return JsonSerializer.Deserialize<LatencyProbeReport>(data.GetRawText());
+
+            var cliJson = await RunCoreCliAsync($"latency --secs {durationSecs} --json");
+            return TryDeserialize<LatencyProbeReport>(cliJson);
+        }
+
+        public async Task<CacheCleanReport?> CleanShaderCachesAsync()
+        {
+            var resp = await SendRawAsync(new { cmd = "CleanShaderCaches" }, 30000);
+            if (resp != null && resp.RootElement.TryGetProperty("type", out var t) && t.GetString() == "CacheCleaned"
+                && resp.RootElement.TryGetProperty("data", out var data))
+                return JsonSerializer.Deserialize<CacheCleanReport>(data.GetRawText());
+
+            var cliJson = await RunCoreCliAsync("clean-caches --json");
+            return TryDeserialize<CacheCleanReport>(cliJson);
+        }
+
         public async Task<DryRunReport?> RunDryScanAsync(string? targetHint, string tier)
         {
             var resp = await SendRawAsync(new

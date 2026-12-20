@@ -48,6 +48,14 @@
               </StackPanel>
             </RadioButton>
             <RadioButton x:Name="NavOptimizer" Style="{StaticResource Nav}" GroupName="nav" Checked="Nav_Checked" Tag="Optimizer" Content="≋   Optimizer"/>
+            <RadioButton x:Name="NavDiagnostics" Style="{StaticResource Nav}" GroupName="nav" Checked="Nav_Checked" Tag="Diagnostics">
+              <StackPanel Orientation="Horizontal">
+                <TextBlock Text="◎   Diagnostics" Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=RadioButton}}"/>
+                <Border x:Name="DiagBadge" Background="#FF241B0D" BorderBrush="{StaticResource Warn}" BorderThickness="1" CornerRadius="8" Padding="7,0" Margin="10,0,0,0" Visibility="Collapsed">
+                  <TextBlock x:Name="DiagBadgeText" FontSize="10.5" FontFamily="{StaticResource Mono}" Foreground="{StaticResource Warn}"/>
+                </Border>
+              </StackPanel>
+            </RadioButton>
             <RadioButton x:Name="NavSafety" Style="{StaticResource Nav}" GroupName="nav" Checked="Nav_Checked" Tag="Safety">
               <StackPanel Orientation="Horizontal">
                 <TextBlock Text="✚   Safety" Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=RadioButton}}"/>
@@ -422,6 +430,36 @@
                     </StackPanel>
                   </CheckBox>
                   <Border Height="1" Background="{StaticResource Line}"/>
+                  <CheckBox x:Name="OptMouseAccelOff" Style="{StaticResource Switch}" Margin="0,12" Click="OptMouseAccelOff_Click">
+                    <StackPanel>
+                      <TextBlock Text="Disable Mouse Acceleration (Enhance Pointer Precision)" FontWeight="SemiBold"/>
+                      <TextBlock x:Name="OptMouseAccelDetail" Style="{StaticResource MutedT}" Text="Enforces 1:1 raw linear cursor movement for consistent aim muscle memory (instant Win32 apply)."/>
+                    </StackPanel>
+                  </CheckBox>
+                  <Border Height="1" Background="{StaticResource Line}"/>
+                  <CheckBox x:Name="OptWindowedOpt" Style="{StaticResource Switch}" Margin="0,12" Click="OptWindowedOpt_Click">
+                    <StackPanel>
+                      <TextBlock Text="Windowed Games Optimizations (DirectX Flip Model)" FontWeight="SemiBold"/>
+                      <TextBlock Style="{StaticResource MutedT}" Text="Upgrades DX10/11 borderless games to modern low-latency flip presentation with VRR &amp; Auto HDR."/>
+                    </StackPanel>
+                  </CheckBox>
+                  <StackPanel x:Name="OptSteamWebRow">
+                    <Border Height="1" Background="{StaticResource Line}"/>
+                    <CheckBox x:Name="OptSteamWeb" Style="{StaticResource Switch}" Margin="0,12" Click="OptSteamWeb_Click">
+                      <StackPanel>
+                        <TextBlock Text="Optimize Steam WebHelper (Disable Chromium GPU/RAM Tax)" FontWeight="SemiBold"/>
+                        <TextBlock x:Name="OptSteamWebDetail" Style="{StaticResource MutedT}" Text="Turns off Steam's GPU web-view acceleration flags to cut idle steamwebhelper.exe RAM &amp; VRAM while keeping Store/Chat intact."/>
+                      </StackPanel>
+                    </CheckBox>
+                  </StackPanel>
+                  <Border Height="1" Background="{StaticResource Line}"/>
+                  <CheckBox x:Name="OptEdgeOff" Style="{StaticResource Switch}" Margin="0,12" Click="OptEdgeOff_Click">
+                    <StackPanel>
+                      <TextBlock Text="Disable Microsoft Edge Background Mode &amp; Startup Boost" FontWeight="SemiBold"/>
+                      <TextBlock Style="{StaticResource MutedT}" Text="Prevents Edge from silently preloading processes at sign-in or staying resident after closing."/>
+                    </StackPanel>
+                  </CheckBox>
+                  <Border Height="1" Background="{StaticResource Line}"/>
                   <Grid Margin="0,14">
                     <StackPanel Margin="0,0,190,0">
                       <StackPanel Orientation="Horizontal">
@@ -461,11 +499,117 @@
                 </StackPanel>
               </Border>
 
+              <!-- Safe GPU Shader & Temp Cache Cleaner (100% symlink-guarded, zero game files touched) -->
+              <Border Style="{StaticResource Card}" Margin="0,14,0,0">
+                <StackPanel>
+                  <Grid Margin="0,0,0,12">
+                    <StackPanel Margin="0,0,260,0">
+                      <TextBlock Style="{StaticResource Cap}" Margin="0,0,0,4" Text="SAFE GPU SHADER &amp; TEMP CACHE CLEANER"/>
+                      <TextBlock x:Name="CacheSummarySub" Style="{StaticResource MutedT}" Text="Measures NVIDIA DXCache/GLCache, DirectX Shader Cache, AMD DxCache &amp; stale Temp — symlink-guarded, never touches games or saves."/>
+                    </StackPanel>
+                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+                      <Button Style="{StaticResource Ghost}" Padding="12,8" Margin="0,0,8,0" Content="Scan" Click="ScanCaches_Click"/>
+                      <Button x:Name="CleanCachesBtn" Style="{StaticResource Primary}" Padding="16,9" Content="Clean caches" Click="CleanCaches_Click"/>
+                    </StackPanel>
+                  </Grid>
+                  <StackPanel x:Name="CachesList">
+                    <TextBlock Style="{StaticResource MutedT}" Text="Click Scan (or open Diagnostics) to measure cleanable GPU shader &amp; temp caches."/>
+                  </StackPanel>
+                </StackPanel>
+              </Border>
+
               <!-- Game-specific XML Presets (ONLY shown when a matching game config ACTUALLY exists on disk!) -->
               <StackPanel x:Name="DetectedPresetsSection" Visibility="Collapsed" Margin="0,16,0,0">
                 <TextBlock Style="{StaticResource Cap}" Text="DETECTED GAME CONFIG PRESETS" Margin="4,0,0,10"/>
                 <StackPanel x:Name="PresetsList"/>
               </StackPanel>
+            </StackPanel>
+
+            <!-- ================= DIAGNOSTICS ================= -->
+            <StackPanel x:Name="PageDiagnostics" Visibility="Collapsed">
+              <Border Style="{StaticResource Card}">
+                <Grid>
+                  <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                  </Grid.ColumnDefinitions>
+                  <StackPanel Margin="0,0,24,0">
+                    <TextBlock Style="{StaticResource Cap}" Text="DEEP PC GAMING DIAGNOSTICS · 100% READ-ONLY"/>
+                    <TextBlock x:Name="DiagTitle" Style="{StaticResource H1}" FontSize="28" Text="Hardware, Latency &amp; Stability Health"/>
+                    <TextBlock x:Name="DiagSub" Style="{StaticResource MutedT}" Margin="0,6,0,0"
+                               Text="Checks display Hz, SMBIOS RAM channels/XMP, GPU MSI mode, mouse accel, shader caches, Device Manager errors, real-time OS timer jitter, and 14-day Windows crashes/WHEA/GPU TDR logs — zero game handles."/>
+                  </StackPanel>
+                  <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                    <Button Style="{StaticResource Ghost}" Content="Copy report" Click="CopyDiagReport_Click" Margin="0,0,10,0"/>
+                    <Button x:Name="RescanDiagBtn" Style="{StaticResource Primary}" Content="Rescan PC" Click="RescanDiagnostics_Click"/>
+                  </StackPanel>
+                </Grid>
+              </Border>
+
+              <!-- Real-Time Read-Only OS Timer & Scheduling Latency Probe -->
+              <Border Style="{StaticResource Card}" Margin="0,14,0,0">
+                <StackPanel>
+                  <Grid Margin="0,0,0,12">
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                      <TextBlock Style="{StaticResource Cap}" Margin="0" Text="REAL-TIME OS TIMER &amp; STUTTER LATENCY PROBE (ZERO DRIVER)"/>
+                      <Border x:Name="LatVerdictPill" CornerRadius="8" Padding="9,2" Margin="12,0,0,0" BorderThickness="1" Visibility="Collapsed">
+                        <TextBlock x:Name="LatVerdictText" FontSize="11" FontWeight="SemiBold"/>
+                      </Border>
+                    </StackPanel>
+                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                      <Button x:Name="LatQuickBtn" Style="{StaticResource Small}" Content="Run 5s probe" Margin="0,0,8,0" Click="RunLatency5s_Click"/>
+                      <Button x:Name="LatDeepBtn" Style="{StaticResource Small}" Content="Run 15s probe" Click="RunLatency15s_Click"/>
+                    </StackPanel>
+                  </Grid>
+                  <UniformGrid Columns="4" Margin="-5,0,-5,8">
+                    <Border Background="#FF0D1015" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="10" Padding="12,9" Margin="5">
+                      <StackPanel>
+                        <TextBlock Style="{StaticResource Cap}" FontSize="10" Margin="0,0,0,3" Text="ACTIVE TIMER RES"/>
+                        <TextBlock x:Name="LatTimerVal" FontFamily="{StaticResource Mono}" FontSize="15" FontWeight="SemiBold" Text="—"/>
+                      </StackPanel>
+                    </Border>
+                    <Border Background="#FF0D1015" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="10" Padding="12,9" Margin="5">
+                      <StackPanel>
+                        <TextBlock Style="{StaticResource Cap}" FontSize="10" Margin="0,0,0,3" Text="MEDIAN / P99 JITTER"/>
+                        <TextBlock x:Name="LatP99Val" FontFamily="{StaticResource Mono}" FontSize="15" FontWeight="SemiBold" Foreground="{StaticResource Accent}" Text="—"/>
+                      </StackPanel>
+                    </Border>
+                    <Border Background="#FF0D1015" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="10" Padding="12,9" Margin="5">
+                      <StackPanel>
+                        <TextBlock Style="{StaticResource Cap}" FontSize="10" Margin="0,0,0,3" Text="WORST MAX SPIKE"/>
+                        <TextBlock x:Name="LatMaxVal" FontFamily="{StaticResource Mono}" FontSize="15" FontWeight="SemiBold" Foreground="{StaticResource Azure}" Text="—"/>
+                      </StackPanel>
+                    </Border>
+                    <Border Background="#FF0D1015" BorderBrush="{StaticResource Line}" BorderThickness="1" CornerRadius="10" Padding="12,9" Margin="5">
+                      <StackPanel>
+                        <TextBlock Style="{StaticResource Cap}" FontSize="10" Margin="0,0,0,3" Text="STALLS (&gt;500µs / &gt;2ms)"/>
+                        <TextBlock x:Name="LatStallsVal" FontFamily="{StaticResource Mono}" FontSize="15" FontWeight="SemiBold" Text="—"/>
+                      </StackPanel>
+                    </Border>
+                  </UniformGrid>
+                  <TextBlock x:Name="LatAdviceText" Style="{StaticResource MutedT}" FontSize="12"
+                             Text="Click 'Run 5s probe' to measure real OS timer wake-up jitter &amp; micro-stutter stalls using a 1.25 ms high-resolution probe (strictly read-only, zero background load when idle)."/>
+                </StackPanel>
+              </Border>
+
+              <!-- 14-Point PC Gaming Health Check -->
+              <TextBlock x:Name="DiagChecksHeader" Style="{StaticResource Cap}" Text="PC GAMING HEALTH CHECK" Margin="4,20,0,10"/>
+              <Border Style="{StaticResource Card}" Padding="16,10">
+                <StackPanel x:Name="DiagChecksList">
+                  <TextBlock Style="{StaticResource MutedT}" Margin="8" Text="Scanning hardware, SMBIOS memory, displays, PCIe MSI mode, shader caches &amp; Device Manager…"/>
+                </StackPanel>
+              </Border>
+
+              <!-- Windows Gaming Errors & Stability Timeline (Last 14 Days) -->
+              <Grid Margin="4,22,0,10">
+                <TextBlock x:Name="WinErrorsHeader" Style="{StaticResource Cap}" Margin="0" Text="WINDOWS GAMING ERRORS &amp; STABILITY TIMELINE (LAST 14 DAYS)"/>
+                <Button Style="{StaticResource Small}" HorizontalAlignment="Right" Content="Refresh logs" Click="RefreshWinErrors_Click"/>
+              </Grid>
+              <Border Style="{StaticResource Card}" Padding="16,10">
+                <StackPanel x:Name="WinErrorsList">
+                  <TextBlock Style="{StaticResource MutedT}" Margin="8" Text="Scanning Windows Event Logs for GPU TDR resets (4101), crashes, BSODs, WHEA hardware errors &amp; OOM warnings…"/>
+                </StackPanel>
+              </Border>
             </StackPanel>
 
             <!-- ================= SAFETY ================= -->

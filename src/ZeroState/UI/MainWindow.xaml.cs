@@ -28,6 +28,9 @@ namespace ZeroState.UI
         private List<DetectedGame> _detectedGames = new();
         private WindowsOptimizerState _winState = new();
         private DryRunReport? _lastAudit;
+        private PcDiagnosticsReport? _lastDiagnostics;
+        private WindowsErrorsReport? _lastWinErrors;
+        private LatencyProbeReport? _lastLatency;
         private List<ConfigPresetInfo> _presets = new();
         private SessionReport? _lastSession;
         private CleanReport? _lastClean;
@@ -37,6 +40,9 @@ namespace ZeroState.UI
         private int _liveProcessCount;
         private int _pausedServiceCount;
         private bool _cleaning;
+        private bool _diagLoading;
+        private bool _latencyRunning;
+        private bool _cacheCleaning;
         private bool _telemetryBusy;
         private bool _exitingCompletely;
         private bool _advanced;
@@ -806,6 +812,22 @@ namespace ZeroState.UI
                 : "Disabled ✓  No background Xbox Game DVR capture overhead.";
 
             OptGameMode.IsChecked = _winState.GameModeEnabled;
+            OptMouseAccelOff.IsChecked = _winState.MouseAccelDisabled;
+            OptMouseAccelDetail.Text = _winState.MouseAccelDisabled
+                ? "Disabled ✓  1:1 raw linear cursor movement active."
+                : "Currently ENABLED in Windows — disabling removes variable pointer acceleration for consistent aim.";
+            OptWindowedOpt.IsChecked = _winState.WindowedGamesOptimized;
+            OptSteamWebRow.Visibility = _winState.SteamInstalled ? Visibility.Visible : Visibility.Collapsed;
+            if (_winState.SteamInstalled)
+            {
+                OptSteamWeb.IsChecked = _winState.SteamWebHelperOptimized;
+                OptSteamWebDetail.Text = _winState.SteamWebHelperOptimized
+                    ? "Optimized ✓  Steam Chromium GPU acceleration off (lower idle RAM & VRAM; Store/Chat intact)."
+                    : "Default Steam Chromium GPU acceleration is ON — enabling cuts steamwebhelper.exe idle RAM/VRAM.";
+            }
+            OptEdgeOff.IsChecked = _winState.EdgeBackgroundDisabled;
+
+            if (_lastDiagnostics != null) RenderCachesList(_lastDiagnostics);
 
             HagsBadgeText.Text = _winState.HagsEnabled ? "Enabled ✓" : "Off";
             var hagsBrush = (Brush)FindResource(_winState.HagsEnabled ? "Accent" : "Muted");
@@ -1101,10 +1123,13 @@ namespace ZeroState.UI
             PageHome.Visibility = tag == "Home" ? Visibility.Visible : Visibility.Collapsed;
             PageGames.Visibility = tag == "Games" ? Visibility.Visible : Visibility.Collapsed;
             PageOptimizer.Visibility = tag == "Optimizer" ? Visibility.Visible : Visibility.Collapsed;
+            PageDiagnostics.Visibility = tag == "Diagnostics" ? Visibility.Visible : Visibility.Collapsed;
             PageSafety.Visibility = tag == "Safety" ? Visibility.Visible : Visibility.Collapsed;
             PageSettings.Visibility = tag == "Settings" ? Visibility.Visible : Visibility.Collapsed;
             Scroller.ScrollToTop();
             if (tag == "Home") _ = PollLiveTelemetryAsync();
+            if (tag == "Diagnostics" && _lastDiagnostics == null) _ = RefreshDiagnosticsAndErrorsAsync(silent: true);
+            if (tag == "Optimizer" && _lastDiagnostics == null) _ = RefreshDiagnosticsOnlySilentAsync();
         }
 
         private void Min_Click(object s, RoutedEventArgs e) => WindowState = WindowState.Minimized;
@@ -1305,7 +1330,398 @@ namespace ZeroState.UI
             var msg = SystemScanner.SetGameMode(enable);
             _winState = SystemScanner.ReadWindowsOptimizerState();
             RenderOptimizer();
+            RenderMachineTips();
             Toast(msg);
+        }
+
+        private void OptMouseAccelOff_Click(object s, RoutedEventArgs e)
+        {
+            bool disable = OptMouseAccelOff.IsChecked == true;
+            var msg = SystemScanner.SetMouseAccelerationDisabled(disable);
+            _winState = SystemScanner.ReadWindowsOptimizerState();
+            RenderOptimizer();
+            Toast(msg);
+        }
+
+        private void OptWindowedOpt_Click(object s, RoutedEventArgs e)
+        {
+            bool enable = OptWindowedOpt.IsChecked == true;
+            var msg = SystemScanner.SetWindowedGamesOptimized(enable);
+            _winState = SystemScanner.ReadWindowsOptimizerState();
+            RenderOptimizer();
+            Toast(msg);
+        }
+
+        private void OptSteamWeb_Click(object s, RoutedEventArgs e)
+        {
+            bool opt = OptSteamWeb.IsChecked == true;
+            var msg = SystemScanner.SetSteamWebHelperOptimized(opt);
+            _winState = SystemScanner.ReadWindowsOptimizerState();
+            RenderOptimizer();
+            Toast(msg);
+        }
+
+        private void OptEdgeOff_Click(object s, RoutedEventArgs e)
+        {
+            bool disable = OptEdgeOff.IsChecked == true;
+            var msg = SystemScanner.SetEdgeBackgroundDisabled(disable);
+            _winState = SystemScanner.ReadWindowsOptimizerState();
+            RenderOptimizer();
+            Toast(msg);
+        }
+
+        // ---- Safe Shader & Temp Cache Cleaner ----
+        private async void ScanCaches_Click(object s, RoutedEventArgs e)
+        {
+            Toast("Measuring GPU shader & temp caches…");
+            await RefreshDiagnosticsOnlySilentAsync();
+            if (_lastDiagnostics != null)
+                Toast($"Found {_lastDiagnostics.TotalCleanableCacheMb} MB across GPU shader & stale temp caches.");
+        }
+
+        private async void CleanCaches_Click(object s, RoutedEventArgs e)
+        {
+            if (_cacheCleaning) return;
+            _cacheCleaning = true;
+            CleanCachesBtn.IsEnabled = false;
+            CleanCachesBtn.Content = "Cleaning…";
+            try
+            {
+                var rep = await _client.CleanShaderCachesAsync();
+                await RefreshDiagnosticsOnlySilentAsync();
+                if (rep != null)
+                    Toast($"Cleaned {rep.FreedMb} MB ({rep.FilesDeleted} files deleted, {rep.SkippedLocked} in-use skipped) in {rep.DurationMs} ms.");
+                else
+                    Toast("Could not run shader cache cleaner.");
+            }
+            finally
+            {
+                CleanCachesBtn.IsEnabled = true;
+                CleanCachesBtn.Content = "Clean caches";
+                _cacheCleaning = false;
+            }
+        }
+
+        private void RenderCachesList(PcDiagnosticsReport diag)
+        {
+            CachesList.Children.Clear();
+            CacheSummarySub.Text = diag.TotalCleanableCacheMb > 0
+                ? $"{diag.TotalCleanableCacheMb} MB measured across NVIDIA/DirectX/AMD shader caches & stale Temp — symlink-guarded, never touches games or saves."
+                : "All verified GPU shader & stale temp caches are clean (0 MB).";
+
+            foreach (var c in diag.Caches)
+            {
+                var row = new Grid { Margin = new Thickness(0, 4, 0, 4) };
+                row.ColumnDefinitions.Add(new ColumnDefinition());
+                row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+                var left = new StackPanel { Margin = new Thickness(0, 0, 12, 0) };
+                left.Children.Add(new TextBlock { Text = c.Name, FontWeight = FontWeights.SemiBold, FontSize = 13 });
+                left.Children.Add(new TextBlock { Style = (Style)FindResource("MonoT"), FontSize = 11, Text = c.Path });
+
+                var sz = new TextBlock
+                {
+                    Text = c.Exists ? $"{c.SizeMb} MB ({c.FileCount} files)" : "Not present",
+                    Style = (Style)FindResource("MonoT"),
+                    Foreground = (Brush)FindResource(c.SizeMb >= 250 ? "Warn" : (c.Exists ? "Accent" : "Muted")),
+                    VerticalAlignment = VerticalAlignment.Center
+                };
+                Grid.SetColumn(sz, 1);
+                row.Children.Add(left);
+                row.Children.Add(sz);
+                CachesList.Children.Add(row);
+                CachesList.Children.Add(new Border { Height = 1, Background = (Brush)FindResource("Line"), Opacity = 0.55 });
+            }
+        }
+
+        // ---- Deep PC Gaming Diagnostics, Latency Probe & Windows Errors ----
+        private async Task RefreshDiagnosticsOnlySilentAsync()
+        {
+            var diag = await _client.RunPcDiagnosticsAsync();
+            if (diag == null) return;
+            EnrichInteractiveDisplays(diag);
+            _lastDiagnostics = diag;
+            RenderDiagnostics(diag);
+            RenderCachesList(diag);
+        }
+
+        private async Task RefreshDiagnosticsAndErrorsAsync(bool silent = false)
+        {
+            if (_diagLoading) return;
+            _diagLoading = true;
+            RescanDiagBtn.IsEnabled = false;
+            RescanDiagBtn.Content = "Scanning…";
+            try
+            {
+                var dTask = _client.RunPcDiagnosticsAsync();
+                var eTask = _client.GetWindowsErrorsAsync(14);
+                await Task.WhenAll(dTask, eTask);
+
+                if (dTask.Result != null)
+                {
+                    EnrichInteractiveDisplays(dTask.Result);
+                    _lastDiagnostics = dTask.Result;
+                    RenderDiagnostics(dTask.Result);
+                    RenderCachesList(dTask.Result);
+                }
+                if (eTask.Result != null)
+                {
+                    _lastWinErrors = eTask.Result;
+                    RenderWindowsErrors(eTask.Result);
+                }
+
+                if (!silent && _lastDiagnostics != null)
+                    Toast($"Diagnostics finished in {_lastDiagnostics.ScanDurationMs} ms — {_lastDiagnostics.OkCount} OK, {_lastDiagnostics.WarningCount} worth checking.");
+            }
+            finally
+            {
+                RescanDiagBtn.IsEnabled = true;
+                RescanDiagBtn.Content = "Rescan PC";
+                _diagLoading = false;
+            }
+        }
+
+        private static void EnrichInteractiveDisplays(PcDiagnosticsReport diag)
+        {
+            if (diag.Checks.Any(c => string.Equals(c.Id, "display_hz", StringComparison.OrdinalIgnoreCase)))
+                return;
+            var disp = SystemScanner.ProbeInteractiveDisplaysCheck();
+            if (disp == null) return;
+            diag.Checks.Insert(0, disp);
+            if (disp.Status == "Warning") diag.WarningCount++;
+            else if (disp.Status == "Ok") diag.OkCount++;
+            else diag.InfoCount++;
+            diag.PlainTextSummary = $"[{(disp.Status == "Warning" ? "WARN" : "OK")}] {disp.Title}: {disp.Value}\n" + diag.PlainTextSummary;
+        }
+
+        private void RenderDiagnostics(PcDiagnosticsReport d)
+        {
+            int issues = d.WarningCount + d.CriticalCount;
+            DiagTitle.Text = issues == 0
+                ? $"All {d.OkCount} gaming health checks look clean"
+                : $"{issues} setting{(issues == 1 ? "" : "s")} worth checking · {d.OkCount} OK";
+            DiagSub.Text = $"Read-only hardware & Windows scan completed in {d.ScanDurationMs} ms · {d.Checks.Count} checks · {d.TotalCleanableCacheMb} MB cleanable shader caches · zero game handles.";
+
+            DiagBadge.Visibility = issues > 0 ? Visibility.Visible : Visibility.Collapsed;
+            DiagBadgeText.Text = issues.ToString();
+
+            DiagChecksHeader.Text = $"PC GAMING HEALTH CHECK ({d.OkCount} OK · {d.WarningCount} WARN · {d.InfoCount} INFO)";
+            DiagChecksList.Children.Clear();
+
+            foreach (var c in d.Checks)
+            {
+                var row = new Grid { Margin = new Thickness(4, 7, 4, 7) };
+                row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(86) });
+                row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(260) });
+                row.ColumnDefinitions.Add(new ColumnDefinition());
+
+                string bKey = c.Status switch
+                {
+                    "Ok" => "Accent",
+                    "Warning" or "Critical" => "Warn",
+                    _ => "Azure"
+                };
+                string bLbl = c.Status switch
+                {
+                    "Ok" => "OK",
+                    "Critical" => "CRIT",
+                    "Warning" => "CHECK",
+                    _ => "INFO"
+                };
+                var badge = MakePillBadge(bLbl, bKey);
+                badge.Margin = new Thickness(0);
+                badge.HorizontalAlignment = HorizontalAlignment.Left;
+                badge.VerticalAlignment = VerticalAlignment.Top;
+
+                var mid = new StackPanel { Margin = new Thickness(0, 0, 14, 0) };
+                mid.Children.Add(new TextBlock { Text = c.Title, FontWeight = FontWeights.SemiBold, FontSize = 13 });
+                mid.Children.Add(new TextBlock { Text = c.Category, Style = (Style)FindResource("MonoT"), FontSize = 11 });
+
+                var right = new StackPanel();
+                right.Children.Add(new TextBlock
+                {
+                    Text = c.Value,
+                    FontFamily = (FontFamily)FindResource("Mono"),
+                    FontSize = 12.5,
+                    FontWeight = FontWeights.SemiBold,
+                    Foreground = (Brush)FindResource(bKey == "Warn" ? "Warn" : "Text"),
+                    TextWrapping = TextWrapping.Wrap
+                });
+                right.Children.Add(new TextBlock
+                {
+                    Text = c.Detail,
+                    Style = (Style)FindResource("MutedT"),
+                    FontSize = 11.5,
+                    Margin = new Thickness(0, 2, 0, 0)
+                });
+                if (!string.IsNullOrWhiteSpace(c.Recommendation))
+                {
+                    right.Children.Add(new TextBlock
+                    {
+                        Text = "→ " + c.Recommendation,
+                        FontSize = 11.5,
+                        Foreground = (Brush)FindResource(bKey == "Warn" ? "Warn" : "Accent"),
+                        TextWrapping = TextWrapping.Wrap,
+                        Margin = new Thickness(0, 3, 0, 0)
+                    });
+                }
+
+                Grid.SetColumn(mid, 1);
+                Grid.SetColumn(right, 2);
+                row.Children.Add(badge);
+                row.Children.Add(mid);
+                row.Children.Add(right);
+
+                DiagChecksList.Children.Add(row);
+                DiagChecksList.Children.Add(new Border { Height = 1, Background = (Brush)FindResource("Line"), Opacity = 0.6 });
+            }
+        }
+
+        private void RenderWindowsErrors(WindowsErrorsReport r)
+        {
+            WinErrorsHeader.Text = $"WINDOWS GAMING ERRORS & STABILITY TIMELINE (LAST {r.LookbackDays} DAYS · {r.TotalEventsMatched} EVENTS · {r.ScanDurationMs} MS)";
+            WinErrorsList.Children.Clear();
+
+            if (r.Entries.Count == 0)
+            {
+                WinErrorsList.Children.Add(new TextBlock
+                {
+                    Style = (Style)FindResource("MutedT"),
+                    Foreground = (Brush)FindResource("Accent"),
+                    Margin = new Thickness(8),
+                    Text = $"Clean — 0 GPU TDR resets, Blue Screens, WHEA hardware errors, OOM warnings, or app crashes logged in the last {r.LookbackDays} days."
+                });
+                return;
+            }
+
+            foreach (var e in r.Entries)
+            {
+                var row = new Grid { Margin = new Thickness(4, 7, 4, 7) };
+                row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(160) });
+                row.ColumnDefinitions.Add(new ColumnDefinition());
+                row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+                string bKey = e.Severity == "Critical" ? "Warn" : "Azure";
+                var left = new StackPanel();
+                var catPill = MakePillBadge(e.Category, bKey);
+                catPill.Margin = new Thickness(0);
+                catPill.HorizontalAlignment = HorizontalAlignment.Left;
+                left.Children.Add(catPill);
+                left.Children.Add(new TextBlock
+                {
+                    Text = e.LatestUtc + " UTC",
+                    Style = (Style)FindResource("MonoT"),
+                    FontSize = 10.5,
+                    Margin = new Thickness(0, 4, 0, 0)
+                });
+
+                var mid = new StackPanel { Margin = new Thickness(8, 0, 12, 0) };
+                mid.Children.Add(new TextBlock { Text = e.Headline, FontWeight = FontWeights.SemiBold, FontSize = 13, TextWrapping = TextWrapping.Wrap });
+                mid.Children.Add(new TextBlock { Text = e.Detail, Style = (Style)FindResource("MutedT"), FontSize = 11.5, Margin = new Thickness(0, 2, 0, 0) });
+                mid.Children.Add(new TextBlock
+                {
+                    Text = "→ " + e.Advice,
+                    FontSize = 11.5,
+                    Foreground = (Brush)FindResource("Accent"),
+                    TextWrapping = TextWrapping.Wrap,
+                    Margin = new Thickness(0, 3, 0, 0)
+                });
+
+                var cntPill = MakePillBadge($"{e.Count}x", e.Count >= 3 || e.Severity == "Critical" ? "Warn" : "Muted");
+                cntPill.VerticalAlignment = VerticalAlignment.Top;
+
+                Grid.SetColumn(mid, 1);
+                Grid.SetColumn(cntPill, 2);
+                row.Children.Add(left);
+                row.Children.Add(mid);
+                row.Children.Add(cntPill);
+
+                WinErrorsList.Children.Add(row);
+                WinErrorsList.Children.Add(new Border { Height = 1, Background = (Brush)FindResource("Line"), Opacity = 0.6 });
+            }
+        }
+
+        private async void RescanDiagnostics_Click(object s, RoutedEventArgs e) => await RefreshDiagnosticsAndErrorsAsync(silent: false);
+
+        private async void RefreshWinErrors_Click(object s, RoutedEventArgs e)
+        {
+            Toast("Refreshing 14-day Windows Event Log stability timeline…");
+            var rep = await _client.GetWindowsErrorsAsync(14);
+            if (rep != null)
+            {
+                _lastWinErrors = rep;
+                RenderWindowsErrors(rep);
+                Toast($"Found {rep.TotalEventsMatched} stability events across {rep.Entries.Count} group(s) in {rep.ScanDurationMs} ms.");
+            }
+        }
+
+        private void CopyDiagReport_Click(object s, RoutedEventArgs e)
+        {
+            if (_lastDiagnostics == null)
+            {
+                Toast("Run Diagnostics first to copy a summary.");
+                return;
+            }
+            var sb = new System.Text.StringBuilder(_lastDiagnostics.PlainTextSummary);
+            if (_lastLatency != null)
+            {
+                sb.AppendLine();
+                sb.AppendLine($"Latency Probe ({_lastLatency.DurationSecs}s): Timer={_lastLatency.TimerResolutionMs:F2} ms | p50={_lastLatency.P50JitterUs:F1} us | p99={_lastLatency.P99JitterUs:F1} us | Max={_lastLatency.MaxJitterUs:F1} us | Stalls>2ms={_lastLatency.StallsOver2000Us} | {_lastLatency.Verdict}");
+            }
+            if (_lastWinErrors != null)
+            {
+                sb.AppendLine($"Windows Errors ({_lastWinErrors.LookbackDays}d): {_lastWinErrors.TotalEventsMatched} events ({_lastWinErrors.CriticalGroups} critical groups, {_lastWinErrors.WarningGroups} warning groups)");
+            }
+            try
+            {
+                Clipboard.SetText(sb.ToString());
+                Toast("Copied privacy-safe PC Diagnostics report to clipboard.");
+            }
+            catch
+            {
+                Toast("Could not access clipboard.");
+            }
+        }
+
+        private async void RunLatency5s_Click(object s, RoutedEventArgs e) => await RunLatencyProbeInteractiveAsync(5);
+        private async void RunLatency15s_Click(object s, RoutedEventArgs e) => await RunLatencyProbeInteractiveAsync(15);
+
+        private async Task RunLatencyProbeInteractiveAsync(uint secs)
+        {
+            if (_latencyRunning) return;
+            _latencyRunning = true;
+            LatQuickBtn.IsEnabled = false;
+            LatDeepBtn.IsEnabled = false;
+            LatAdviceText.Text = $"Measuring real OS timer wake-up jitter for {secs} seconds (1.25 ms high-resolution probe, hands-off)…";
+            try
+            {
+                var rep = await _client.RunLatencyProbeAsync(secs);
+                if (rep == null)
+                {
+                    LatAdviceText.Text = "Latency probe could not run.";
+                    return;
+                }
+                _lastLatency = rep;
+                LatTimerVal.Text = $"{rep.TimerResolutionMs:F2} ms";
+                LatP99Val.Text = $"{rep.P50JitterUs:F0} / {rep.P99JitterUs:F0} µs";
+                LatMaxVal.Text = $"{rep.MaxJitterUs:F0} µs";
+                LatStallsVal.Text = $"{rep.StallsOver500Us} / {rep.StallsOver2000Us}";
+                LatStallsVal.Foreground = (Brush)FindResource(rep.StallsOver2000Us > 0 ? "Warn" : "Accent");
+
+                LatVerdictPill.Visibility = Visibility.Visible;
+                LatVerdictText.Text = rep.Verdict;
+                var vKey = rep.StallsOver2000Us > 0 ? "Warn" : (rep.TimerResolutionMs > 2.5 ? "Azure" : "Accent");
+                LatVerdictText.Foreground = (Brush)FindResource(vKey);
+                LatVerdictPill.BorderBrush = (Brush)FindResource(vKey);
+                LatAdviceText.Text = $"{rep.Advice} ({rep.SampleCount} samples over {rep.DurationSecs}s)";
+                Toast($"Latency probe finished: {rep.Verdict} (p99 {rep.P99JitterUs:F0} µs).");
+            }
+            finally
+            {
+                LatQuickBtn.IsEnabled = true;
+                LatDeepBtn.IsEnabled = true;
+                _latencyRunning = false;
+            }
         }
 
         private void OpenGraphicsSettings_Click(object s, RoutedEventArgs e)
@@ -1539,6 +1955,7 @@ namespace ZeroState.UI
                 case "Home": NavHome.IsChecked = true; break;
                 case "Games": NavGames.IsChecked = true; break;
                 case "Optimizer": NavOptimizer.IsChecked = true; break;
+                case "Diagnostics": NavDiagnostics.IsChecked = true; break;
                 case "Safety": NavSafety.IsChecked = true; break;
                 case "Settings": NavSettings.IsChecked = true; break;
             }

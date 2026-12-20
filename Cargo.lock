@@ -566,7 +566,7 @@ checksum = "29666d0abbfad1e3dc4dcf6144730dd3a3ab225bbbdac83319345b1b44ccfc1b"
 
 [[package]]
 name = "zs-common"
-version = "2.1.0"
+version = "2.2.0"
 dependencies = [
  "anyhow",
  "serde",
@@ -575,7 +575,7 @@ dependencies = [
 
 [[package]]
 name = "zs-core"
-version = "2.1.0"
+version = "2.2.0"
 dependencies = [
  "anyhow",
  "tracing",
@@ -585,7 +585,7 @@ dependencies = [
 
 [[package]]
 name = "zs-daemon"
-version = "2.1.0"
+version = "2.2.0"
 dependencies = [
  "anyhow",
  "clap",

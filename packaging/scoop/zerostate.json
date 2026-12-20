@@ -1,11 +1,11 @@
 {
-    "version": "2.1.0",
+    "version": "2.2.0",
     "description": "Anti-cheat hard-safe Windows 10/11 resource isolator, 7-Phase Game Genome Analyzer & live GPU Watts/VRAM telemetry with True 0%-Resource Exit.",
     "homepage": "https://github.com/AMOvx/ZeroState",
     "license": "GPL-3.0-or-later",
     "architecture": {
         "64bit": {
-            "url": "https://github.com/AMOvx/ZeroState/releases/download/v2.1.0/ZeroStateCore.exe",
+            "url": "https://github.com/AMOvx/ZeroState/releases/download/v2.2.0/ZeroStateCore.exe",
             "hash": "cecb701475bb3d37a20472d03da1bcda6b97558dac9ca8cc8d4822cdadf6a668"
         }
     },

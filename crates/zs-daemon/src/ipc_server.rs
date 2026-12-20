@@ -182,6 +182,18 @@ fn dispatch_command(
         }
         IpcCommand::GetHardwareSummary => IpcResponse::Hardware(orch.get_hardware_summary()),
         IpcCommand::GetLiveTelemetry => IpcResponse::LiveTelemetry(orch.get_live_telemetry()),
+        IpcCommand::RunPcDiagnostics => {
+            IpcResponse::PcDiagnostics(zs_core::diagnostics::run_pc_diagnostics())
+        }
+        IpcCommand::GetWindowsErrors { lookback_days } => IpcResponse::WindowsErrors(
+            zs_core::diagnostics::read_windows_gaming_errors(lookback_days),
+        ),
+        IpcCommand::RunLatencyProbe { duration_secs } => IpcResponse::LatencyProbe(
+            zs_core::diagnostics::run_latency_jitter_probe(duration_secs),
+        ),
+        IpcCommand::CleanShaderCaches => {
+            IpcResponse::CacheCleaned(zs_core::diagnostics::clean_caches_safe())
+        }
         IpcCommand::GetProfiles => IpcResponse::Profiles(orch.get_profiles()),
         IpcCommand::DryRunScan {
             target_exe_hint,

@@ -36,7 +36,7 @@ namespace ZeroState.Core
 
         private const uint WmClose = 0x0010;
 
-        public static string Version => Assembly.GetExecutingAssembly().GetName().Version?.ToString(3) ?? "2.1.0";
+        public static string Version => Assembly.GetExecutingAssembly().GetName().Version?.ToString(3) ?? "2.2.0";
         public static string StartMenuLink => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonPrograms), "ZeroState.lnk");
         public static string DesktopLink => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), "ZeroState.lnk");
 

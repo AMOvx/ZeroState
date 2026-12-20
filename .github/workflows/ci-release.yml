@@ -76,6 +76,7 @@ jobs:
             @{ Name = "Binary: ZERO SeDebugPrivilege (ASCII)"; Pass = (-not $coreAscii.Contains("SeDebugPrivilege")) },
             @{ Name = "Binary: ZERO SeDebugPrivilege (UTF-16)"; Pass = (-not $coreUtf16.Contains("SeDebugPrivilege")) },
             @{ Name = "Source: ZERO OpenProcess in telemetry.rs"; Pass = (-not (Select-String -Path (Join-Path $root "crates\zs-core\src\telemetry.rs") -Pattern "OpenProcess\(" -Quiet)) },
+            @{ Name = "Source: ZERO OpenProcess in diagnostics.rs"; Pass = (-not (Select-String -Path (Join-Path $root "crates\zs-core\src\diagnostics.rs") -Pattern "OpenProcess\(" -Quiet)) },
             @{ Name = "Source: ZERO MEMORY_EMPTY_WORKING_SETS in mem_purge.rs"; Pass = (-not (Select-String -Path (Join-Path $root "crates\zs-core\src\mem_purge.rs") -Pattern "MEMORY_EMPTY_WORKING_SETS\s*=" -Quiet)) },
             @{ Name = "Source: ZERO WFP activation in orchestrator.rs"; Pass = (-not (Select-String -Path (Join-Path $root "crates\zs-daemon\src\orchestrator.rs") -Pattern "wfp_firewall::" -Quiet)) },
             @{ Name = "Source: ZERO HVCI/W32Time/Defender/GameBar in pause catalog"; Pass = (-not (Select-String -Path (Join-Path $root "rulesets\community_catalog.json") -Pattern '"(HvHost|vmcompute|WSLService|W32Time|PolicyAgent|NgcCtnrSvc|webthreatdefsvc|gamebar|nvidia overlay)' -Quiet)) },

@@ -108,6 +108,30 @@ enum Commands {
         #[arg(long)]
         json: bool,
     },
+    /// Run the 14-point read-only PC Gaming Diagnostics & Shader Cache inventory.
+    Diagnostics {
+        #[arg(long)]
+        json: bool,
+    },
+    /// Scan Windows Event Logs natively for gaming crashes, GPU TDR resets, BSODs, WHEA & OOM errors.
+    Errors {
+        #[arg(long, default_value_t = 14)]
+        days: u32,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Run a read-only real-time OS timer & scheduling wake-up jitter probe (zero drivers, zero game handles).
+    Latency {
+        #[arg(long, default_value_t = 5)]
+        secs: u32,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Safely clean NVIDIA DXCache/GLCache, DirectX Shader Cache, AMD DxCache, and stale Temp files.
+    CleanCaches {
+        #[arg(long)]
+        json: bool,
+    },
     /// Send a clean True Zero-Resource Shutdown command to the running `ZeroStateCore` service.
     StopService,
     /// Run a 100% read-only Zero-Handle 5-stage Safety Engine audit across all running processes.
@@ -242,6 +266,10 @@ fn main() -> Result<()> {
         }
         Some(Commands::Topology { json }) => cmd_topology(json),
         Some(Commands::Telemetry { json }) => cmd_telemetry(json),
+        Some(Commands::Diagnostics { json }) => cmd_diagnostics(json),
+        Some(Commands::Errors { days, json }) => cmd_errors(days, json),
+        Some(Commands::Latency { secs, json }) => cmd_latency(secs, json),
+        Some(Commands::CleanCaches { json }) => cmd_clean_caches(json),
         Some(Commands::StopService) => {
             match tray::send_ipc_command(&zs_common::ipc::IpcCommand::ShutdownService) {
                 Ok(zs_common::ipc::IpcResponse::Ack { message }) => println!("{message}"),
@@ -427,6 +455,79 @@ fn cmd_analyze(
     println!("\n--- 7-Phase Audit Trail ---");
     for s in &manifest.analysis_steps {
         println!("  • {s}");
+    }
+    Ok(())
+}
+
+fn cmd_diagnostics(json: bool) -> Result<()> {
+    let rep = zs_core::diagnostics::run_pc_diagnostics();
+    if json {
+        println!("{}", serde_json::to_string_pretty(&rep)?);
+    } else {
+        println!("{}", rep.plain_text_summary);
+    }
+    Ok(())
+}
+
+fn cmd_errors(days: u32, json: bool) -> Result<()> {
+    let rep = zs_core::diagnostics::read_windows_gaming_errors(days);
+    if json {
+        println!("{}", serde_json::to_string_pretty(&rep)?);
+    } else {
+        println!(
+            "=== ZeroState Windows Gaming Errors (Last {} days, {} events in {} ms) ===",
+            rep.lookback_days, rep.total_events_matched, rep.scan_duration_ms
+        );
+        if rep.entries.is_empty() {
+            println!("  No critical crashes, GPU TDR resets, BSODs, or WHEA errors recorded.");
+        } else {
+            for e in &rep.entries {
+                println!(
+                    "  [{:?}] {} ({}x) | {} | {}",
+                    e.severity, e.category, e.count, e.latest_utc, e.headline
+                );
+            }
+        }
+    }
+    Ok(())
+}
+
+fn cmd_latency(secs: u32, json: bool) -> Result<()> {
+    let rep = zs_core::diagnostics::run_latency_jitter_probe(secs);
+    if json {
+        println!("{}", serde_json::to_string_pretty(&rep)?);
+    } else {
+        println!(
+            "=== ZeroState Read-Only Timer & Latency Probe ({}s, {} samples) ===",
+            rep.duration_secs, rep.sample_count
+        );
+        println!("Timer Resolution : {:.3} ms", rep.timer_resolution_ms);
+        println!(
+            "Wake-Up Jitter   : p50={:.1} us | p95={:.1} us | p99={:.1} us | Max={:.1} us",
+            rep.p50_jitter_us, rep.p95_jitter_us, rep.p99_jitter_us, rep.max_jitter_us
+        );
+        println!(
+            "Stalls           : >500us={} | >2000us={}",
+            rep.stalls_over_500us, rep.stalls_over_2000us
+        );
+        println!("Verdict          : {}", rep.verdict);
+        println!("Advice           : {}", rep.advice);
+    }
+    Ok(())
+}
+
+fn cmd_clean_caches(json: bool) -> Result<()> {
+    let rep = zs_core::diagnostics::clean_caches_safe();
+    if json {
+        println!("{}", serde_json::to_string_pretty(&rep)?);
+    } else {
+        println!(
+            "Cleaned {} MB ({} files deleted, {} in-use skipped) in {} ms.",
+            rep.freed_mb, rep.files_deleted, rep.skipped_locked, rep.duration_ms
+        );
+        for n in &rep.per_cache_notes {
+            println!("  - {n}");
+        }
     }
     Ok(())
 }

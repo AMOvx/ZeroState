@@ -234,6 +234,104 @@ pub struct LiveHardwareTelemetry {
     pub sensor_source: String,
 }
 
+/// Health check severity badge for a single PC Gaming Diagnostics finding.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum HealthSeverity {
+    Ok,
+    Info,
+    Warning,
+    Critical,
+}
+
+/// Single read-only PC Gaming Health Check item (Zero-Handle, zero system mutations).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct HealthCheckItem {
+    pub id: String,
+    pub category: String,
+    pub title: String,
+    pub status: HealthSeverity,
+    pub value: String,
+    pub detail: String,
+    pub recommendation: Option<String>,
+}
+
+/// Complete read-only PC Gaming Diagnostics report (displays, SMBIOS RAM/XMP, MSI mode,
+/// PCIe/ReBAR, mouse accel, Steam WebHelper, Edge boost, shader caches, Device Manager, security).
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct PcDiagnosticsReport {
+    pub scan_duration_ms: u64,
+    pub ok_count: usize,
+    pub info_count: usize,
+    pub warning_count: usize,
+    pub critical_count: usize,
+    pub checks: Vec<HealthCheckItem>,
+    pub caches: Vec<CacheFolderSummary>,
+    pub total_cleanable_cache_mb: u64,
+    pub plain_text_summary: String,
+}
+
+/// Measured safe-to-clean shader / temp cache directory.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CacheFolderSummary {
+    pub id: String,
+    pub name: String,
+    pub path: String,
+    pub exists: bool,
+    pub size_mb: u64,
+    pub file_count: usize,
+}
+
+/// Result of a safe symlink-guarded GPU shader & temp cache clean.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct CacheCleanReport {
+    pub freed_mb: u64,
+    pub files_deleted: usize,
+    pub skipped_locked: usize,
+    pub duration_ms: u64,
+    pub per_cache_notes: Vec<String>,
+}
+
+/// Grouped Windows stability / gaming error entry parsed natively from Windows Event Log (last 14 days).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct WindowsErrorEntry {
+    pub category: String,
+    pub severity: HealthSeverity,
+    pub provider: String,
+    pub event_id: u32,
+    pub count: usize,
+    pub latest_utc: String,
+    pub headline: String,
+    pub detail: String,
+    pub advice: String,
+}
+
+/// Read-only Windows Gaming Errors & Stability report (GPU TDR 4101, App crashes, BSOD, WHEA, OOM, Disk, Thermal).
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct WindowsErrorsReport {
+    pub scan_duration_ms: u64,
+    pub lookback_days: u32,
+    pub total_events_matched: usize,
+    pub critical_groups: usize,
+    pub warning_groups: usize,
+    pub entries: Vec<WindowsErrorEntry>,
+}
+
+/// Read-only real-time OS timer & scheduling wake-up jitter probe (zero kernel driver, zero game handles).
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct LatencyProbeReport {
+    pub duration_secs: u32,
+    pub sample_count: usize,
+    pub timer_resolution_ms: f64,
+    pub p50_jitter_us: f64,
+    pub p95_jitter_us: f64,
+    pub p99_jitter_us: f64,
+    pub max_jitter_us: f64,
+    pub stalls_over_500us: usize,
+    pub stalls_over_2000us: usize,
+    pub verdict: String,
+    pub advice: String,
+}
+
 /// Commands sent from `ZeroState.exe` or `ZeroStateCore.exe tray` to `ZeroStateCore.exe --service`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "cmd", content = "payload")]
@@ -242,6 +340,20 @@ pub enum IpcCommand {
     GetHardwareSummary,
     /// On-demand live CPU/RAM/GPU/VRAM/Power telemetry snapshot (ONLY queried while UI is visible).
     GetLiveTelemetry,
+    /// On-demand 14-point read-only PC Gaming Diagnostics & Shader Cache scan.
+    RunPcDiagnostics,
+    /// On-demand read-only Windows Gaming Errors & Stability scan (last 14 days via Event Log).
+    GetWindowsErrors {
+        #[serde(default = "default_error_days")]
+        lookback_days: u32,
+    },
+    /// On-demand read-only real-time OS timer & scheduling jitter probe (5..=15 seconds).
+    RunLatencyProbe {
+        #[serde(default = "default_probe_secs")]
+        duration_secs: u32,
+    },
+    /// On-demand safe symlink-guarded GPU shader cache & temp cleaner.
+    CleanShaderCaches,
     GetProfiles,
     DryRunScan {
         target_exe_hint: Option<String>,
@@ -318,6 +430,14 @@ fn default_aggressive() -> IsolationTier {
     IsolationTier::Aggressive
 }
 
+fn default_error_days() -> u32 {
+    14
+}
+
+fn default_probe_secs() -> u32 {
+    5
+}
+
 /// Responses / push events sent from `ZeroStateCore.exe` to clients.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "type", content = "data")]
@@ -346,6 +466,10 @@ pub enum IpcResponse {
     },
     Hardware(HardwareSummary),
     LiveTelemetry(LiveHardwareTelemetry),
+    PcDiagnostics(PcDiagnosticsReport),
+    WindowsErrors(WindowsErrorsReport),
+    LatencyProbe(LatencyProbeReport),
+    CacheCleaned(CacheCleanReport),
     Profiles(ProfileStore),
     DryRun(DryRunReport),
     CleanResult(CleanReport),

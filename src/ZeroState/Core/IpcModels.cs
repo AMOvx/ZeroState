@@ -195,6 +195,87 @@ namespace ZeroState.Core
         [JsonPropertyName("sensor_source")] public string SensorSource { get; set; } = "";
     }
 
+    public sealed class HealthCheckItem
+    {
+        [JsonPropertyName("id")] public string Id { get; set; } = "";
+        [JsonPropertyName("category")] public string Category { get; set; } = "";
+        [JsonPropertyName("title")] public string Title { get; set; } = "";
+        [JsonPropertyName("status")] public string Status { get; set; } = "Info";
+        [JsonPropertyName("value")] public string Value { get; set; } = "";
+        [JsonPropertyName("detail")] public string Detail { get; set; } = "";
+        [JsonPropertyName("recommendation")] public string? Recommendation { get; set; }
+    }
+
+    public sealed class CacheFolderSummary
+    {
+        [JsonPropertyName("id")] public string Id { get; set; } = "";
+        [JsonPropertyName("name")] public string Name { get; set; } = "";
+        [JsonPropertyName("path")] public string Path { get; set; } = "";
+        [JsonPropertyName("exists")] public bool Exists { get; set; }
+        [JsonPropertyName("size_mb")] public ulong SizeMb { get; set; }
+        [JsonPropertyName("file_count")] public int FileCount { get; set; }
+    }
+
+    public sealed class PcDiagnosticsReport
+    {
+        [JsonPropertyName("scan_duration_ms")] public ulong ScanDurationMs { get; set; }
+        [JsonPropertyName("ok_count")] public int OkCount { get; set; }
+        [JsonPropertyName("info_count")] public int InfoCount { get; set; }
+        [JsonPropertyName("warning_count")] public int WarningCount { get; set; }
+        [JsonPropertyName("critical_count")] public int CriticalCount { get; set; }
+        [JsonPropertyName("checks")] public List<HealthCheckItem> Checks { get; set; } = new();
+        [JsonPropertyName("caches")] public List<CacheFolderSummary> Caches { get; set; } = new();
+        [JsonPropertyName("total_cleanable_cache_mb")] public ulong TotalCleanableCacheMb { get; set; }
+        [JsonPropertyName("plain_text_summary")] public string PlainTextSummary { get; set; } = "";
+    }
+
+    public sealed class CacheCleanReport
+    {
+        [JsonPropertyName("freed_mb")] public ulong FreedMb { get; set; }
+        [JsonPropertyName("files_deleted")] public int FilesDeleted { get; set; }
+        [JsonPropertyName("skipped_locked")] public int SkippedLocked { get; set; }
+        [JsonPropertyName("duration_ms")] public ulong DurationMs { get; set; }
+        [JsonPropertyName("per_cache_notes")] public List<string> PerCacheNotes { get; set; } = new();
+    }
+
+    public sealed class WindowsErrorEntry
+    {
+        [JsonPropertyName("category")] public string Category { get; set; } = "";
+        [JsonPropertyName("severity")] public string Severity { get; set; } = "Warning";
+        [JsonPropertyName("provider")] public string Provider { get; set; } = "";
+        [JsonPropertyName("event_id")] public uint EventId { get; set; }
+        [JsonPropertyName("count")] public int Count { get; set; }
+        [JsonPropertyName("latest_utc")] public string LatestUtc { get; set; } = "";
+        [JsonPropertyName("headline")] public string Headline { get; set; } = "";
+        [JsonPropertyName("detail")] public string Detail { get; set; } = "";
+        [JsonPropertyName("advice")] public string Advice { get; set; } = "";
+    }
+
+    public sealed class WindowsErrorsReport
+    {
+        [JsonPropertyName("scan_duration_ms")] public ulong ScanDurationMs { get; set; }
+        [JsonPropertyName("lookback_days")] public uint LookbackDays { get; set; }
+        [JsonPropertyName("total_events_matched")] public int TotalEventsMatched { get; set; }
+        [JsonPropertyName("critical_groups")] public int CriticalGroups { get; set; }
+        [JsonPropertyName("warning_groups")] public int WarningGroups { get; set; }
+        [JsonPropertyName("entries")] public List<WindowsErrorEntry> Entries { get; set; } = new();
+    }
+
+    public sealed class LatencyProbeReport
+    {
+        [JsonPropertyName("duration_secs")] public uint DurationSecs { get; set; }
+        [JsonPropertyName("sample_count")] public int SampleCount { get; set; }
+        [JsonPropertyName("timer_resolution_ms")] public double TimerResolutionMs { get; set; }
+        [JsonPropertyName("p50_jitter_us")] public double P50JitterUs { get; set; }
+        [JsonPropertyName("p95_jitter_us")] public double P95JitterUs { get; set; }
+        [JsonPropertyName("p99_jitter_us")] public double P99JitterUs { get; set; }
+        [JsonPropertyName("max_jitter_us")] public double MaxJitterUs { get; set; }
+        [JsonPropertyName("stalls_over_500us")] public int StallsOver500Us { get; set; }
+        [JsonPropertyName("stalls_over_2000us")] public int StallsOver2000Us { get; set; }
+        [JsonPropertyName("verdict")] public string Verdict { get; set; } = "";
+        [JsonPropertyName("advice")] public string Advice { get; set; } = "";
+    }
+
     public sealed class CleanReport
     {
         [JsonPropertyName("processes_before")] public int ProcessesBefore { get; set; }

@@ -1,6 +1,6 @@
 # yaml-language-server: $schema=https://aka.ms/winget-manifest.defaultLocale.1.6.0.schema.json
 PackageIdentifier: AMOvx.ZeroState
-PackageVersion: 2.1.0
+PackageVersion: 2.2.0
 PackageLocale: en-US
 Publisher: AMO
 PublisherUrl: https://github.com/AMOvx
@@ -27,6 +27,6 @@ Tags:
   - gpu-telemetry
   - anti-cheat-safe
   - open-source
-ReleaseNotesUrl: https://github.com/AMOvx/ZeroState/releases/tag/v2.1.0
+ReleaseNotesUrl: https://github.com/AMOvx/ZeroState/releases/tag/v2.2.0
 ManifestType: defaultLocale
 ManifestVersion: 1.6.0

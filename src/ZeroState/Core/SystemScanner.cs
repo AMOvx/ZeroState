@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
@@ -24,12 +25,22 @@ namespace ZeroState.Core
         public bool GameModeEnabled { get; set; }
         public bool HagsEnabled { get; set; }
         public bool SvcHostConsolidated { get; set; }
+        public bool MouseAccelDisabled { get; set; }
+        public bool WindowedGamesOptimized { get; set; }
+        public bool SteamInstalled { get; set; }
+        public bool SteamWebHelperOptimized { get; set; }
+        public bool EdgeBackgroundDisabled { get; set; }
         public int SvcHostCount { get; set; }
         public int LiveProcessCount { get; set; }
         public List<string> HighPerfGpuExes { get; set; } = new();
 
         public int PendingRecommendations =>
-            (GameDvrEnabled ? 1 : 0) + (!GameModeEnabled ? 1 : 0) + (!SvcHostConsolidated ? 1 : 0);
+            (GameDvrEnabled ? 1 : 0)
+            + (!GameModeEnabled ? 1 : 0)
+            + (!SvcHostConsolidated ? 1 : 0)
+            + (!MouseAccelDisabled ? 1 : 0)
+            + (!WindowedGamesOptimized ? 1 : 0)
+            + (SteamInstalled && !SteamWebHelperOptimized ? 1 : 0);
     }
 
     /// <summary>
@@ -560,6 +571,37 @@ namespace ZeroState.Core
             st.GameModeEnabled = ReadDword(Registry.CurrentUser, @"Software\Microsoft\GameBar", "AutoGameModeEnabled", 1) != 0;
             st.HagsEnabled = ReadDword(Registry.LocalMachine, @"SYSTEM\CurrentControlSet\Control\GraphicsDrivers", "HwSchMode", 1) == 2;
 
+            // Mouse Acceleration ("Enhance Pointer Precision")
+            var mp = new int[3];
+            if (SystemParametersInfo(SpiGetMouse, 0, mp, 0))
+            {
+                st.MouseAccelDisabled = mp[2] == 0;
+            }
+            else
+            {
+                var ms = ReadString(Registry.CurrentUser, @"Control Panel\Mouse", "MouseSpeed");
+                st.MouseAccelDisabled = ms == "0";
+            }
+
+            // Windowed Games Optimizations (Flip Model)
+            var dxGlobal = ReadString(Registry.CurrentUser, @"Software\Microsoft\DirectX\UserGpuPreferences", "DirectXUserGlobalSettings");
+            st.WindowedGamesOptimized = !dxGlobal.Contains("SwapEffectUpgradeEnable=0", StringComparison.OrdinalIgnoreCase);
+
+            // Steam WebHelper Chromium GPU/RAM Tax
+            var steamExe = ReadString(Registry.CurrentUser, @"Software\Valve\Steam", "SteamExe");
+            st.SteamInstalled = !string.IsNullOrWhiteSpace(steamExe);
+            if (st.SteamInstalled)
+            {
+                int gpuW = ReadDword(Registry.CurrentUser, @"Software\Valve\Steam", "GPUAccelWebViewsV3", 1);
+                int h264 = ReadDword(Registry.CurrentUser, @"Software\Valve\Steam", "H264HWAccel", 1);
+                st.SteamWebHelperOptimized = gpuW == 0 && h264 == 0;
+            }
+
+            // Microsoft Edge Background & Startup Boost
+            int edgeBg = ReadDword(Registry.CurrentUser, @"Software\Policies\Microsoft\Edge", "BackgroundModeEnabled", -1);
+            int edgeBoost = ReadDword(Registry.CurrentUser, @"Software\Policies\Microsoft\Edge", "StartupBoostEnabled", -1);
+            st.EdgeBackgroundDisabled = edgeBg == 0 && edgeBoost == 0;
+
             long totalRamKb = Math.Max(4 * 1024 * 1024L, GC.GetGCMemoryInfo().TotalAvailableMemoryBytes / 1024L);
             int splitKb = ReadDword(Registry.LocalMachine, @"SYSTEM\CurrentControlSet\Control", "SvcHostSplitThresholdInKB", 380000);
             st.SvcHostConsolidated = splitKb >= totalRamKb || splitKb >= 16_000_000;
@@ -637,6 +679,177 @@ namespace ZeroState.Core
             using var k = Registry.CurrentUser.CreateSubKey(@"Software\Microsoft\DirectX\UserGpuPreferences");
             k.DeleteValue(exePath, false);
             return $"Removed GPU override for {Path.GetFileName(exePath)}.";
+        }
+
+        public static string SetMouseAccelerationDisabled(bool disable)
+        {
+            int[] p = disable ? new[] { 0, 0, 0 } : new[] { 6, 10, 1 };
+            SystemParametersInfo(SpiSetMouse, 0, p, SpiFUpdateIniFile | SpiFSendChange);
+            try
+            {
+                using var k = Registry.CurrentUser.CreateSubKey(@"Control Panel\Mouse");
+                k.SetValue("MouseThreshold1", p[0].ToString(), RegistryValueKind.String);
+                k.SetValue("MouseThreshold2", p[1].ToString(), RegistryValueKind.String);
+                k.SetValue("MouseSpeed", p[2].ToString(), RegistryValueKind.String);
+            }
+            catch { }
+            return disable
+                ? "Mouse acceleration disabled (1:1 raw cursor input applied immediately)."
+                : "Restored default Windows Enhance Pointer Precision.";
+        }
+
+        public static string SetWindowedGamesOptimized(bool enabled)
+        {
+            using var k = Registry.CurrentUser.CreateSubKey(@"Software\Microsoft\DirectX\UserGpuPreferences");
+            var existing = k.GetValue("DirectXUserGlobalSettings") as string ?? "";
+            var parts = existing
+                .Split(';', StringSplitOptions.RemoveEmptyEntries)
+                .Where(x => !x.StartsWith("SwapEffectUpgradeEnable=", StringComparison.OrdinalIgnoreCase))
+                .ToList();
+            parts.Add(enabled ? "SwapEffectUpgradeEnable=1" : "SwapEffectUpgradeEnable=0");
+            k.SetValue("DirectXUserGlobalSettings", string.Join(";", parts) + ";", RegistryValueKind.String);
+            return enabled
+                ? "Windowed Games Optimizations (DirectX Flip Model) enabled."
+                : "Windowed Games Optimizations disabled.";
+        }
+
+        public static string SetSteamWebHelperOptimized(bool optimize)
+        {
+            int val = optimize ? 0 : 1;
+            using var k = Registry.CurrentUser.CreateSubKey(@"Software\Valve\Steam");
+            k.SetValue("GPUAccelWebViewsV3", val, RegistryValueKind.DWord);
+            k.SetValue("H264HWAccel", val, RegistryValueKind.DWord);
+            k.SetValue("SmoothScrollWebViews", val, RegistryValueKind.DWord);
+            return optimize
+                ? "Steam WebHelper optimized (GPU WebView acceleration off — restart Steam to lower idle RAM & VRAM)."
+                : "Restored default Steam WebHelper acceleration settings (restart Steam to apply).";
+        }
+
+        public static string SetEdgeBackgroundDisabled(bool disable)
+        {
+            using var k = Registry.CurrentUser.CreateSubKey(@"Software\Policies\Microsoft\Edge");
+            if (disable)
+            {
+                k.SetValue("BackgroundModeEnabled", 0, RegistryValueKind.DWord);
+                k.SetValue("StartupBoostEnabled", 0, RegistryValueKind.DWord);
+                return "Microsoft Edge background mode & Startup Boost disabled (zero silent Edge preloads).";
+            }
+            k.DeleteValue("BackgroundModeEnabled", false);
+            k.DeleteValue("StartupBoostEnabled", false);
+            return "Restored default Microsoft Edge background settings.";
+        }
+
+        /// <summary>
+        /// Session-1 interactive display refresh rate check (current Hz vs maximum native Hz at current resolution).
+        /// Used to enrich PC Diagnostics when the Windows Service runs in non-interactive Session 0.
+        /// </summary>
+        public static HealthCheckItem? ProbeInteractiveDisplaysCheck()
+        {
+            try
+            {
+                var summaries = new List<string>();
+                bool suboptimal = false;
+                uint devIdx = 0;
+
+                while (true)
+                {
+                    var dd = new DISPLAY_DEVICE { cb = Marshal.SizeOf<DISPLAY_DEVICE>() };
+                    if (!EnumDisplayDevices(null, devIdx++, ref dd, 0)) break;
+                    if ((dd.StateFlags & 0x1) == 0) continue; // DISPLAY_DEVICE_ATTACHED_TO_DESKTOP
+
+                    var cur = new DEVMODE { dmSize = (short)Marshal.SizeOf<DEVMODE>() };
+                    if (!EnumDisplaySettings(dd.DeviceName, -1, ref cur)) continue;
+
+                    int w = cur.dmPelsWidth, h = cur.dmPelsHeight, hz = cur.dmDisplayFrequency;
+                    int maxHz = hz;
+                    int modeIdx = 0;
+                    while (true)
+                    {
+                        var dm = new DEVMODE { dmSize = (short)Marshal.SizeOf<DEVMODE>() };
+                        if (!EnumDisplaySettings(dd.DeviceName, modeIdx++, ref dm)) break;
+                        if (dm.dmPelsWidth == w && dm.dmPelsHeight == h && dm.dmDisplayFrequency > maxHz)
+                            maxHz = dm.dmDisplayFrequency;
+                    }
+
+                    if (hz > 0 && maxHz > hz + 2)
+                    {
+                        suboptimal = true;
+                        summaries.Add($"{w}x{h} @ {hz} Hz (max {maxHz} Hz!)");
+                    }
+                    else if (hz > 0)
+                    {
+                        summaries.Add($"{w}x{h} @ {hz} Hz");
+                    }
+                }
+
+                if (summaries.Count == 0) return null;
+                return new HealthCheckItem
+                {
+                    Id = "display_hz",
+                    Category = "Display",
+                    Title = "Monitor Refresh Rate",
+                    Status = suboptimal ? "Warning" : "Ok",
+                    Value = string.Join(" · ", summaries),
+                    Detail = suboptimal
+                        ? "A connected display is running below its maximum supported refresh rate at the current resolution."
+                        : "All active displays are running at their maximum native refresh rate.",
+                    Recommendation = suboptimal
+                        ? "Open Windows Settings → Display → Advanced display and pick your panel's highest Hz."
+                        : null
+                };
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
+        private const uint SpiGetMouse = 0x0003;
+        private const uint SpiSetMouse = 0x0004;
+        private const uint SpiFUpdateIniFile = 0x01;
+        private const uint SpiFSendChange = 0x02;
+
+        [DllImport("user32.dll", SetLastError = true)]
+        private static extern bool SystemParametersInfo(uint uiAction, uint uiParam, int[] pvParam, uint fWinIni);
+
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+        private static extern bool EnumDisplayDevices(string? lpDevice, uint iDevNum, ref DISPLAY_DEVICE lpDisplayDevice, uint dwFlags);
+
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+        private static extern bool EnumDisplaySettings(string lpszDeviceName, int iModeNum, ref DEVMODE lpDevMode);
+
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+        private struct DISPLAY_DEVICE
+        {
+            public int cb;
+            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string DeviceName;
+            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 128)] public string DeviceString;
+            public uint StateFlags;
+            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 128)] public string DeviceID;
+            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 128)] public string DeviceKey;
+        }
+
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+        private struct DEVMODE
+        {
+            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string dmDeviceName;
+            public short dmSpecVersion, dmDriverVersion, dmSize, dmDriverExtra;
+            public int dmFields, dmPositionX, dmPositionY, dmDisplayOrientation, dmDisplayFixedOutput;
+            public short dmColor, dmDuplex, dmYResolution, dmTTOption, dmCollate;
+            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string dmFormName;
+            public short dmLogPixels;
+            public int dmBitsPerPel, dmPelsWidth, dmPelsHeight, dmDisplayFlags, dmDisplayFrequency;
+            public int dmICMMethod, dmICMIntent, dmMediaType, dmDitherType, dmReserved1, dmReserved2, dmPanningWidth, dmPanningHeight;
+        }
+
+        private static string ReadString(RegistryKey root, string subKey, string valueName)
+        {
+            try
+            {
+                using var k = root.OpenSubKey(subKey);
+                return k?.GetValue(valueName) as string ?? "";
+            }
+            catch { return ""; }
         }
 
         private static int ReadDword(RegistryKey root, string subKey, string valueName, int defaultValue)

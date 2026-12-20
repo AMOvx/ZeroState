@@ -1,6 +1,7 @@
 //! Safe RAII-wrapped Win32 OS resource actuators & ACID transactional rollback engine
 //! shared identically between `ZeroStateDaemon.exe` and `ZeroStateGuard.exe`.
 
+pub mod diagnostics;
 pub mod mem_purge;
 pub mod os_env;
 pub mod privileges;
